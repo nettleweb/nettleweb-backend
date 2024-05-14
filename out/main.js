@@ -6,9 +6,36 @@ import http from "http";
 import crypto from "crypto";
 import worker from "worker_threads";
 import AsyncLock from "./AsyncLock.js";
+import * as CBJF from "cbjf";
 import * as discord from "discord.js";
 import { Server } from "socket.io";
 import { getLlama } from "node-llama-cpp";
+function getBuffer(stream, limit) {
+    return new Promise((resolve, reject) => {
+        let size = 0;
+        const chunks = [];
+        stream.on("end", () => resolve(Buffer.concat(chunks, size)));
+        stream.on("error", (err) => reject(err));
+        stream.on("data", (buf) => {
+            if (ArrayBuffer.isView(buf)) {
+                if ((size += buf.byteLength) > limit) {
+                    reject("Buffer size limit exceeded.");
+                    return;
+                }
+                chunks.push(buf);
+            }
+        });
+    });
+}
+function isArrayBuffer(obj) {
+    try {
+        new DataView(obj, 0, 0);
+        return true;
+    }
+    catch (err) {
+        return false;
+    }
+}
 function handleRequest(req, res) {
     const method = req.method;
     const headers = req.headers;
@@ -18,6 +45,47 @@ function handleRequest(req, res) {
         res.writeHead(400, "", { "Content-Type": "text/plain" });
         res.end("400 Bad Request", "utf-8");
         return;
+    }
+    if (host === "wwwfuck.whitespi.eu.org" && rawPath === "/") {
+        switch (headers["origin"]) {
+            case "https://whitespider.dev":
+            case "http://localhost:8000":
+                switch (method) {
+                    case "POST":
+                        if (headers["content-type"] === "application/octet-stream") {
+                            const key = headers["x-sec-key"];
+                            if (typeof key === "string" && key.length > 0) {
+                                const seed = Math.floor(Date.now() / 60000);
+                                switch (parseInt(key, 36) || 0) {
+                                    case (seed - 1):
+                                    case (seed + 1):
+                                    case seed:
+                                        getBuffer(req, 27000000).then((buffer) => {
+                                            handleUploadGame(CBJF.decode(buffer), res);
+                                        });
+                                        return;
+                                    default:
+                                        break;
+                                }
+                            }
+                        }
+                        break;
+                    case "OPTIONS":
+                        res.writeHead(200, "", {
+                            "Allow": "POST, OPTIONS",
+                            "Access-Control-Allow-Origin": "*",
+                            "Access-Control-Allow-Methods": "POST, OPTIONS",
+                            "Access-Control-Allow-Headers": "Content-Type, X-SEC-KEY"
+                        });
+                        res.end();
+                        return;
+                    default:
+                        break;
+                }
+                break;
+            default:
+                break;
+        }
     }
     switch (method) {
         case "GET":
@@ -49,7 +117,93 @@ function handleRequest(req, res) {
             "Location": "https://whitespider.dev/"
         });
     }
-    res.end();
+    res.end("301 Moved Permanently", "utf-8");
+}
+function handleUploadGame({ user, name, type, tags, desc, file }, res) {
+    if (typeof user !== "string" || user.length !== 2048 ||
+        typeof name !== "string" || (name = name.trim()).length < 1 || name.length > 256 ||
+        typeof tags !== "string" || (tags = tags.toLowerCase().trim()).length > 300 ||
+        typeof desc !== "string" || (desc = desc.trim()).length > 5000 ||
+        !isArrayBuffer(file) || file.byteLength < 1 || file.byteLength > 26214400) {
+        res.writeHead(400, "", { "Content-Type": "text/plain" });
+        res.end("400 Bad Request", "utf-8");
+        return;
+    }
+    let uid;
+    let ext;
+    switch (type) {
+        case "html5":
+            ext = ".zip";
+            break;
+        case "flash":
+            ext = ".swf";
+            break;
+        case "dos":
+            ext = ".jsdos";
+            break;
+        default:
+            res.writeHead(400, "", { "Content-Type": "text/plain" });
+            res.end("400 Bad Request", "utf-8");
+            return;
+    }
+    {
+        const list = JSON.parse(fs.readFileSync("./local/users.json", "utf-8"));
+        for (const k of Object.keys(list)) {
+            const v = list[k];
+            if (v.secrets === user) {
+                uid = v.uid;
+                break;
+            }
+        }
+    }
+    if (uid == null) {
+        res.writeHead(400, "", { "Content-Type": "text/plain" });
+        res.end("400 Bad Request", "utf-8");
+        return;
+    }
+    const f = Path.join("/games/", type, name.toLowerCase().replace(/[^0-9a-z\-]/g, (ch) => {
+        switch (ch) {
+            case "-":
+            case " ":
+            case "\t":
+            case "\n":
+                return "-";
+            default:
+                return "";
+        }
+    }) + ext);
+    {
+        const absFile = Path.join("./local/", f);
+        if (fs.existsSync(absFile)) {
+            res.writeHead(409, "", { "Content-Type": "text/plain" });
+            res.end("409 Conflict", "utf-8");
+            return;
+        }
+        fs.writeFileSync(absFile, Buffer.from(file), {
+            mode: 0o600,
+            flush: true
+        });
+        const list = JSON.parse(fs.readFileSync("./local/games/index.json", "utf-8"));
+        list.push({
+            name: name,
+            type: type,
+            tags: tags,
+            desc: desc,
+            file: file,
+            date: Date.now(),
+            user: uid
+        });
+        fs.writeFileSync("./local/games/index.json", JSON.stringify(list, void 0, "\t"), {
+            mode: 0o600,
+            flush: true,
+            encoding: "utf-8"
+        });
+    }
+    res.writeHead(200, "", {
+        "Content-Type": "text/plain",
+        "Access-Control-Allow-Origin": "*"
+    });
+    res.end("9Q9AGoNF4pmWRGw4La+Y9w==", "utf-8");
 }
 async function fetchJSON(url, signal) {
     try {
@@ -660,7 +814,7 @@ const client = new discord.Client({
     failIfNotExists: true,
     waitGuildTimeout: 5000
 });
-await client.login("MTIxNzE3MjE0Mjk0MTI3ODM2OA.GaNK5a.jTaZ-4b71zCAR3pnsLB-ZS4v6SMm3leh5HSx6E");
+await client.login(fs.readFileSync("./local/token.txt", "utf-8"));
 await new Promise((resolve) => {
     client.once("ready", resolve);
 });
@@ -668,7 +822,7 @@ const user = client.user;
 try {
     await user.setBanner("./res/banner.png");
     await user.setAvatar("./res/logo512.png");
-    await user.setUsername("WhiteSpider\ud83d\udc51");
+    await user.setUsername("WhiteSpider\ud83d\udc8e");
 }
 catch (err) {
 }
@@ -882,6 +1036,7 @@ _io_.on("connection", (socket) => {
             socket.offAny(callback);
             thread.removeAllListeners();
             thread.postMessage(["stop"]);
+            endSession = void 0;
         };
     });
     socket.on("ncs", () => {
@@ -914,84 +1069,6 @@ _io_.on("connection", (socket) => {
             socket.off("disconnect", callback);
             socket.emit("res", id, void 0, String(err));
         });
-    });
-    socket.on("ug", (secrets, name, type, tags, desc, buffer) => {
-        if (endSession != null || typeof secrets !== "string" || secrets.length !== 2048 ||
-            typeof name !== "string" || (name = name.trim()).length < 1 || name.length > 256 ||
-            typeof tags !== "string" || (tags = tags.toLowerCase().trim()).length > 300 ||
-            typeof desc !== "string" || (desc = desc.trim()).length > 5000 ||
-            !ArrayBuffer.isView(buffer) || buffer.byteLength < 1 || buffer.byteLength > 26214400) {
-            socket.disconnect(true);
-            return;
-        }
-        let uid;
-        let ext;
-        switch (type) {
-            case "html5":
-                ext = ".zip";
-                break;
-            case "flash":
-                ext = ".swf";
-                break;
-            case "dos":
-                ext = ".jsdos";
-                break;
-            default:
-                socket.disconnect(true);
-                return;
-        }
-        {
-            const list = JSON.parse(fs.readFileSync("./local/users.json", "utf-8"));
-            for (const k of Object.keys(list)) {
-                const v = list[k];
-                if (v.secrets === secrets) {
-                    uid = v.uid;
-                    break;
-                }
-            }
-        }
-        if (uid == null) {
-            socket.disconnect(true);
-            return;
-        }
-        const file = Path.join("/games/", type, name.toLowerCase().replace(/[^0-9a-z\-]/g, (ch) => {
-            switch (ch) {
-                case "-":
-                case " ":
-                case "\t":
-                case "\n":
-                    return "-";
-                default:
-                    return "";
-            }
-        }) + ext);
-        {
-            const absFile = Path.join("./local/", file);
-            if (fs.existsSync(absFile)) {
-                socket.emit("ugerr", "A game with the same name and label already exists.");
-                return;
-            }
-            fs.writeFileSync(absFile, buffer, {
-                mode: 0o600,
-                flush: true
-            });
-            const list = JSON.parse(fs.readFileSync("./local/games/index.json", "utf-8"));
-            list.push({
-                name: name,
-                type: type,
-                tags: tags,
-                desc: desc,
-                file: file,
-                date: Date.now(),
-                user: uid
-            });
-            fs.writeFileSync("./local/games/index.json", JSON.stringify(list, void 0, "\t"), {
-                mode: 0o600,
-                flush: true,
-                encoding: "utf-8"
-            });
-            socket.emit("ugend");
-        }
     });
     socket.on("gptreq", async (messages) => {
         if (endSession != null || !Array.isArray(messages)) {

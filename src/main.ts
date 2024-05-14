@@ -4,11 +4,42 @@ import url from "url";
 import Path from "path"
 import http from "http";
 import crypto from "crypto";
+import stream from "stream";
 import worker from "worker_threads";
 import AsyncLock from "./AsyncLock.js";
+import * as CBJF from "cbjf";
 import * as discord from "discord.js";
 import { Server, Socket } from "socket.io";
 import { Token, getLlama } from "node-llama-cpp";
+
+function getBuffer(stream: stream.Readable, limit: number): Promise<Buffer> {
+	return new Promise((resolve, reject) => {
+		let size: number = 0;
+		const chunks: Buffer[] = [];
+
+		stream.on("end", () => resolve(Buffer.concat(chunks, size)));
+		stream.on("error", (err: Error) => reject(err));
+
+		stream.on("data", (buf: Buffer) => {
+			if (ArrayBuffer.isView(buf)) {
+				if ((size += buf.byteLength) > limit) {
+					reject("Buffer size limit exceeded.");
+					return;
+				}
+				chunks.push(buf);
+			}
+		});
+	});
+}
+
+function isArrayBuffer(obj: any): obj is ArrayBuffer {
+	try {
+		new DataView(obj, 0, 0);
+		return true;
+	} catch (err) {
+		return false;
+	}
+}
 
 function handleRequest(req: http.IncomingMessage, res: http.ServerResponse) {
 	const method = req.method;
@@ -20,6 +51,48 @@ function handleRequest(req: http.IncomingMessage, res: http.ServerResponse) {
 		res.writeHead(400, "", { "Content-Type": "text/plain" });
 		res.end("400 Bad Request", "utf-8");
 		return;
+	}
+
+	if (host === "wwwfuck.whitespi.eu.org" && rawPath === "/") {
+		switch (headers["origin"]) {
+			case "https://whitespider.dev":
+			case "http://localhost:8000":
+				switch (method) {
+					case "POST":
+						if (headers["content-type"] === "application/octet-stream") {
+							const key = headers["x-sec-key"];
+							if (typeof key === "string" && key.length > 0) {
+								const seed = Math.floor(Date.now() / 60000);
+								switch (parseInt(key, 36) || 0) {
+									case (seed - 1):
+									case (seed + 1):
+									case seed:
+										getBuffer(req, 27000000).then((buffer) => {
+											handleUploadGame(CBJF.decode(buffer), res);
+										});
+										return;
+									default:
+										break;
+								}
+							}
+						}
+						break;
+					case "OPTIONS":
+						res.writeHead(200, "", {
+							"Allow": "POST, OPTIONS",
+							"Access-Control-Allow-Origin": "*",
+							"Access-Control-Allow-Methods": "POST, OPTIONS",
+							"Access-Control-Allow-Headers": "Content-Type, X-SEC-KEY"
+						});
+						res.end();
+						return;
+					default:
+						break;
+				}
+				break;
+			default:
+				break;
+		}
 	}
 
 	switch (method) {
@@ -52,8 +125,110 @@ function handleRequest(req: http.IncomingMessage, res: http.ServerResponse) {
 			"Location": "https://whitespider.dev/"
 		});
 	}
+	res.end("301 Moved Permanently", "utf-8");
+}
 
-	res.end();
+function handleUploadGame({ user, name, type, tags, desc, file }: {
+	readonly user: string;
+	readonly name: string;
+	readonly type: string;
+	readonly tags: string;
+	readonly desc: string;
+	readonly file: any;
+}, res: http.ServerResponse) {
+	if (typeof user !== "string" || user.length !== 2048 ||
+		typeof name !== "string" || (name = name.trim()).length < 1 || name.length > 256 ||
+		typeof tags !== "string" || (tags = tags.toLowerCase().trim()).length > 300 ||
+		typeof desc !== "string" || (desc = desc.trim()).length > 5000 ||
+		!isArrayBuffer(file) || file.byteLength < 1 || file.byteLength > 26214400) {
+		res.writeHead(400, "", { "Content-Type": "text/plain" });
+		res.end("400 Bad Request", "utf-8");
+		return;
+	}
+
+	let uid: string | undefined;
+	let ext: string | undefined;
+
+	switch (type) {
+		case "html5":
+			ext = ".zip";
+			break;
+		case "flash":
+			ext = ".swf";
+			break;
+		case "dos":
+			ext = ".jsdos";
+			break;
+		default:
+			res.writeHead(400, "", { "Content-Type": "text/plain" });
+			res.end("400 Bad Request", "utf-8");
+			return;
+	}
+
+	{
+		const list = JSON.parse(fs.readFileSync("./local/users.json", "utf-8"))
+		for (const k of Object.keys(list)) {
+			const v = list[k];
+			if (v.secrets === user) {
+				uid = v.uid;
+				break;
+			}
+		}
+	}
+
+	if (uid == null) {
+		res.writeHead(400, "", { "Content-Type": "text/plain" });
+		res.end("400 Bad Request", "utf-8");
+		return;
+	}
+
+	const f = Path.join("/games/", type, name.toLowerCase().replace(/[^0-9a-z\-]/g, (ch) => {
+		switch (ch) {
+			case "-":
+			case " ":
+			case "\t":
+			case "\n":
+				return "-";
+			default:
+				return "";
+		}
+	}) + ext);
+
+	{
+		const absFile = Path.join("./local/", f);
+		if (fs.existsSync(absFile)) {
+			res.writeHead(409, "", { "Content-Type": "text/plain" });
+			res.end("409 Conflict", "utf-8");
+			return;
+		}
+
+		fs.writeFileSync(absFile, Buffer.from(file), {
+			mode: 0o600,
+			flush: true
+		});
+
+		const list = JSON.parse(fs.readFileSync("./local/games/index.json", "utf-8"));
+		list.push({
+			name: name,
+			type: type,
+			tags: tags,
+			desc: desc,
+			file: file,
+			date: Date.now(),
+			user: uid
+		});
+		fs.writeFileSync("./local/games/index.json", JSON.stringify(list, void 0, "\t"), {
+			mode: 0o600,
+			flush: true,
+			encoding: "utf-8"
+		});
+	}
+
+	res.writeHead(200, "", {
+		"Content-Type": "text/plain",
+		"Access-Control-Allow-Origin": "*"
+	});
+	res.end("9Q9AGoNF4pmWRGw4La+Y9w==", "utf-8");
 }
 
 async function fetchJSON(url: string | URL, signal: AbortSignal): Promise<any> {
@@ -236,7 +411,7 @@ function handleUserInfoSync(uid: string): any {
 		id: info.id,
 		//uid: info.uid,
 		vip: info.vip,
-		avatar: fs.readFileSync(fs.existsSync(avatar) ? avatar : "./res/user.png")
+		avatar: fs.existsSync(avatar) ? fs.readFileSync(avatar) : defaultAvatar
 	};
 }
 
@@ -266,9 +441,9 @@ async function handleUserInfo(uid: string, signal: AbortSignal): Promise<any> {
 		id: info.id,
 		uid: info.uid,
 		vip: info.vip,
-		avatar: await fs.promises.readFile(fs.existsSync(avatar) ? avatar : "./res/user.png", {
+		avatar: fs.existsSync(avatar) ? await fs.promises.readFile(avatar, {
 			signal: signal
-		})
+		}) : defaultAvatar
 	};
 }
 
@@ -304,9 +479,9 @@ async function handleUserData(secrets: string, signal: AbortSignal): Promise<any
 		vip: info.vip,
 		name: info.name,
 		email: info.email,
-		avatar: await fs.promises.readFile(fs.existsSync(avatar) ? avatar : "./res/user.png", {
+		avatar: fs.existsSync(avatar) ? await fs.promises.readFile(avatar, {
 			signal: signal
-		})
+		}) : defaultAvatar
 	};
 }
 
@@ -555,7 +730,7 @@ async function handlePostFileMessage(secrets: string, chId: string, files: any[]
 
 	const msgId = msg.id;
 	const avatar = "./local/avatar/" + uid + ".jpg";
-	const avatarBuf = fs.readFileSync(fs.existsSync(avatar) ? avatar : "./res/user.png");
+	const avatarBuf = fs.existsSync(avatar) ? fs.readFileSync(avatar) : defaultAvatar;
 
 	files.length = 0;
 	for (const f of msg.attachments.values()) {
@@ -651,7 +826,7 @@ async function handlePostMessage(secrets: string, chId: string, text: string, si
 	})).id;
 
 	const avatar = "./local/avatar/" + uid + ".jpg";
-	const avatarBuf = fs.readFileSync(fs.existsSync(avatar) ? avatar : "./res/user.png");
+	const avatarBuf = fs.existsSync(avatar) ? fs.readFileSync(avatar) : defaultAvatar;
 
 	for (const socket of chatSockets) {
 		socket.emit("msg", chId, {
@@ -744,6 +919,12 @@ fs.mkdirSync("./local/models", { mode: 0o700, recursive: true });
 fs.mkdirSync("./local/sessions", { mode: 0o700, recursive: true });
 
 //////////////////////////////////////////////////
+// Pre-init files
+//////////////////////////////////////////////////
+
+const defaultAvatar = fs.readFileSync("./res/user.png");
+
+//////////////////////////////////////////////////
 // GPU Worker
 //////////////////////////////////////////////////
 
@@ -776,7 +957,7 @@ const client = new discord.Client<true>({
 	waitGuildTimeout: 5000
 });
 
-await client.login("MTIxNzE3MjE0Mjk0MTI3ODM2OA.GaNK5a.jTaZ-4b71zCAR3pnsLB-ZS4v6SMm3leh5HSx6E");
+await client.login(fs.readFileSync("./local/token.txt", "utf-8"));
 await new Promise((resolve) => {
 	client.once("ready", resolve);
 });
@@ -785,7 +966,7 @@ const user = client.user;
 try {
 	await user.setBanner("./res/banner.png");
 	await user.setAvatar("./res/logo512.png");
-	await user.setUsername("WhiteSpider\ud83d\udc51");
+	await user.setUsername("WhiteSpider\ud83d\udc8e");
 } catch (err) {
 }
 
@@ -1017,6 +1198,7 @@ _io_.on("connection", (socket) => {
 			socket.offAny(callback);
 			thread.removeAllListeners();
 			thread.postMessage(["stop"]);
+			endSession = void 0;
 		};
 	});
 
@@ -1056,94 +1238,6 @@ _io_.on("connection", (socket) => {
 				socket.off("disconnect", callback);
 				socket.emit("res", id, void 0, String(err));
 			});
-	});
-
-	socket.on("ug", (secrets: string, name: string, type: string, tags: string, desc: string, buffer: Buffer) => {
-		if (endSession != null || typeof secrets !== "string" || secrets.length !== 2048 ||
-			typeof name !== "string" || (name = name.trim()).length < 1 || name.length > 256 ||
-			typeof tags !== "string" || (tags = tags.toLowerCase().trim()).length > 300 ||
-			typeof desc !== "string" || (desc = desc.trim()).length > 5000 ||
-			!ArrayBuffer.isView(buffer) || buffer.byteLength < 1 || buffer.byteLength > 26214400) {
-			socket.disconnect(true);
-			return;
-		}
-
-		let uid: string | undefined;
-		let ext: string | undefined;
-
-		switch (type) {
-			case "html5":
-				ext = ".zip";
-				break;
-			case "flash":
-				ext = ".swf";
-				break;
-			case "dos":
-				ext = ".jsdos";
-				break;
-			default:
-				socket.disconnect(true);
-				return;
-		}
-
-		{
-			const list = JSON.parse(fs.readFileSync("./local/users.json", "utf-8"))
-			for (const k of Object.keys(list)) {
-				const v = list[k];
-				if (v.secrets === secrets) {
-					uid = v.uid;
-					break;
-				}
-			}
-		}
-
-		if (uid == null) {
-			socket.disconnect(true);
-			return;
-		}
-
-		const file = Path.join("/games/", type, name.toLowerCase().replace(/[^0-9a-z\-]/g, (ch) => {
-			switch (ch) {
-				case "-":
-				case " ":
-				case "\t":
-				case "\n":
-					return "-";
-				default:
-					return "";
-			}
-		}) + ext);
-
-		{
-			const absFile = Path.join("./local/", file);
-			if (fs.existsSync(absFile)) {
-				socket.emit("ugerr", "A game with the same name and label already exists.");
-				return;
-			}
-
-			fs.writeFileSync(absFile, buffer, {
-				mode: 0o600,
-				flush: true
-			});
-
-			const list = JSON.parse(fs.readFileSync("./local/games/index.json", "utf-8"));
-			list.push({
-				name: name,
-				type: type,
-				tags: tags,
-				desc: desc,
-				file: file,
-				date: Date.now(),
-				user: uid
-			});
-			fs.writeFileSync("./local/games/index.json", JSON.stringify(list, void 0, "\t"), {
-				mode: 0o600,
-				flush: true,
-				encoding: "utf-8"
-			});
-
-			socket.emit("ugend");
-		}
 	});
 
 	socket.on("gptreq", async (messages) => {
