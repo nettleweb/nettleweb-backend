@@ -6,36 +6,9 @@ import http from "http";
 import crypto from "crypto";
 import worker from "worker_threads";
 import AsyncLock from "./AsyncLock.js";
-import * as CBJF from "cbjf";
 import * as discord from "discord.js";
 import { Server } from "socket.io";
 import { getLlama } from "node-llama-cpp";
-function getBuffer(stream, limit) {
-    return new Promise((resolve, reject) => {
-        let size = 0;
-        const chunks = [];
-        stream.on("end", () => resolve(Buffer.concat(chunks, size)));
-        stream.on("error", (err) => reject(err));
-        stream.on("data", (buf) => {
-            if (ArrayBuffer.isView(buf)) {
-                if ((size += buf.byteLength) > limit) {
-                    reject("Buffer size limit exceeded.");
-                    return;
-                }
-                chunks.push(buf);
-            }
-        });
-    });
-}
-function isArrayBuffer(obj) {
-    try {
-        new DataView(obj, 0, 0);
-        return true;
-    }
-    catch (err) {
-        return false;
-    }
-}
 function handleRequest(req, res) {
     const method = req.method;
     const headers = req.headers;
@@ -45,47 +18,6 @@ function handleRequest(req, res) {
         res.writeHead(400, "", { "Content-Type": "text/plain" });
         res.end("400 Bad Request", "utf-8");
         return;
-    }
-    if (host === "wwwfuck.whitespi.eu.org" && rawPath === "/") {
-        switch (headers["origin"]) {
-            case "https://whitespider.dev":
-            case "http://localhost:8000":
-                switch (method) {
-                    case "POST":
-                        if (headers["content-type"] === "application/octet-stream") {
-                            const key = headers["x-sec-key"];
-                            if (typeof key === "string" && key.length > 0) {
-                                const seed = Math.floor(Date.now() / 60000);
-                                switch (parseInt(key, 36) || 0) {
-                                    case (seed - 1):
-                                    case (seed + 1):
-                                    case seed:
-                                        getBuffer(req, 27000000).then((buffer) => {
-                                            handleUploadGame(CBJF.decode(buffer), res);
-                                        });
-                                        return;
-                                    default:
-                                        break;
-                                }
-                            }
-                        }
-                        break;
-                    case "OPTIONS":
-                        res.writeHead(200, "", {
-                            "Allow": "POST, OPTIONS",
-                            "Access-Control-Allow-Origin": "*",
-                            "Access-Control-Allow-Methods": "POST, OPTIONS",
-                            "Access-Control-Allow-Headers": "Content-Type, X-SEC-KEY"
-                        });
-                        res.end();
-                        return;
-                    default:
-                        break;
-                }
-                break;
-            default:
-                break;
-        }
     }
     switch (method) {
         case "GET":
@@ -118,92 +50,6 @@ function handleRequest(req, res) {
         });
     }
     res.end("301 Moved Permanently", "utf-8");
-}
-function handleUploadGame({ user, name, type, tags, desc, file }, res) {
-    if (typeof user !== "string" || user.length !== 2048 ||
-        typeof name !== "string" || (name = name.trim()).length < 1 || name.length > 256 ||
-        typeof tags !== "string" || (tags = tags.toLowerCase().trim()).length > 300 ||
-        typeof desc !== "string" || (desc = desc.trim()).length > 5000 ||
-        !isArrayBuffer(file) || file.byteLength < 1 || file.byteLength > 26214400) {
-        res.writeHead(400, "", { "Content-Type": "text/plain" });
-        res.end("400 Bad Request", "utf-8");
-        return;
-    }
-    let uid;
-    let ext;
-    switch (type) {
-        case "html5":
-            ext = ".zip";
-            break;
-        case "flash":
-            ext = ".swf";
-            break;
-        case "dos":
-            ext = ".jsdos";
-            break;
-        default:
-            res.writeHead(400, "", { "Content-Type": "text/plain" });
-            res.end("400 Bad Request", "utf-8");
-            return;
-    }
-    {
-        const list = JSON.parse(fs.readFileSync("./local/users.json", "utf-8"));
-        for (const k of Object.keys(list)) {
-            const v = list[k];
-            if (v.secrets === user) {
-                uid = v.uid;
-                break;
-            }
-        }
-    }
-    if (uid == null) {
-        res.writeHead(400, "", { "Content-Type": "text/plain" });
-        res.end("400 Bad Request", "utf-8");
-        return;
-    }
-    const f = Path.join("/games/", type, name.toLowerCase().replace(/[^0-9a-z\-]/g, (ch) => {
-        switch (ch) {
-            case "-":
-            case " ":
-            case "\t":
-            case "\n":
-                return "-";
-            default:
-                return "";
-        }
-    }) + ext);
-    {
-        const absFile = Path.join("./local/", f);
-        if (fs.existsSync(absFile)) {
-            res.writeHead(409, "", { "Content-Type": "text/plain" });
-            res.end("409 Conflict", "utf-8");
-            return;
-        }
-        fs.writeFileSync(absFile, Buffer.from(file), {
-            mode: 0o600,
-            flush: true
-        });
-        const list = JSON.parse(fs.readFileSync("./local/games/index.json", "utf-8"));
-        list.push({
-            name: name,
-            type: type,
-            tags: tags,
-            desc: desc,
-            file: file,
-            date: Date.now(),
-            user: uid
-        });
-        fs.writeFileSync("./local/games/index.json", JSON.stringify(list, void 0, "\t"), {
-            mode: 0o600,
-            flush: true,
-            encoding: "utf-8"
-        });
-    }
-    res.writeHead(200, "", {
-        "Content-Type": "text/plain",
-        "Access-Control-Allow-Origin": "*"
-    });
-    res.end("9Q9AGoNF4pmWRGw4La+Y9w==", "utf-8");
 }
 async function fetchJSON(url, signal) {
     try {
@@ -356,7 +202,7 @@ function handleUserInfoSync(uid) {
         id: info.id,
         //uid: info.uid,
         vip: info.vip,
-        avatar: fs.readFileSync(fs.existsSync(avatar) ? avatar : "./res/user.png")
+        avatar: fs.existsSync(avatar) ? fs.readFileSync(avatar) : defaultAvatar
     };
 }
 async function handleUserInfo(uid, signal) {
@@ -380,9 +226,9 @@ async function handleUserInfo(uid, signal) {
         id: info.id,
         uid: info.uid,
         vip: info.vip,
-        avatar: await fs.promises.readFile(fs.existsSync(avatar) ? avatar : "./res/user.png", {
+        avatar: fs.existsSync(avatar) ? await fs.promises.readFile(avatar, {
             signal: signal
-        })
+        }) : defaultAvatar
     };
 }
 async function handleUserData(secrets, signal) {
@@ -411,9 +257,9 @@ async function handleUserData(secrets, signal) {
         vip: info.vip,
         name: info.name,
         email: info.email,
-        avatar: await fs.promises.readFile(fs.existsSync(avatar) ? avatar : "./res/user.png", {
+        avatar: fs.existsSync(avatar) ? await fs.promises.readFile(avatar, {
             signal: signal
-        })
+        }) : defaultAvatar
     };
 }
 async function handleChangeId(secrets, newId, signal) {
@@ -623,7 +469,7 @@ async function handlePostFileMessage(secrets, chId, files, signal) {
     });
     const msgId = msg.id;
     const avatar = "./local/avatar/" + uid + ".jpg";
-    const avatarBuf = fs.readFileSync(fs.existsSync(avatar) ? avatar : "./res/user.png");
+    const avatarBuf = fs.existsSync(avatar) ? fs.readFileSync(avatar) : defaultAvatar;
     files.length = 0;
     for (const f of msg.attachments.values()) {
         files.push({
@@ -706,7 +552,7 @@ async function handlePostMessage(secrets, chId, text, signal) {
         }
     })).id;
     const avatar = "./local/avatar/" + uid + ".jpg";
-    const avatarBuf = fs.readFileSync(fs.existsSync(avatar) ? avatar : "./res/user.png");
+    const avatarBuf = fs.existsSync(avatar) ? fs.readFileSync(avatar) : defaultAvatar;
     for (const socket of chatSockets) {
         socket.emit("msg", chId, {
             id: msgId,
@@ -722,6 +568,104 @@ async function handlePostMessage(secrets, chId, text, signal) {
         const list = JSON.parse(fs.readFileSync("./local/msgs.json", "utf-8"));
         list[msgId] = uid;
         fs.writeFileSync("./local/msgs.json", JSON.stringify(list, void 0, "\t"), {
+            mode: 0o600,
+            flush: true,
+            encoding: "utf-8"
+        });
+    }
+}
+async function handleCount(id, signal) {
+    if (typeof id !== "number" || !Number.isSafeInteger(id) || id < 1640995200000 || id > Date.now())
+        throw new Error("Invalid entry ID");
+    const data = JSON.parse(await fs.promises.readFile("./local/count.txt", {
+        signal: signal,
+        encoding: "utf-8"
+    }));
+    id = id.toString(36);
+    data[id] = (data[id] || 0) + 1;
+    await fs.promises.writeFile("./local/count.txt", JSON.stringify(data, void 0, "\t"), {
+        mode: 0o600,
+        signal: signal,
+        encoding: "utf-8"
+    });
+}
+async function handleGetCount(signal) {
+    return JSON.parse(await fs.promises.readFile("./local/count.txt", {
+        signal: signal,
+        encoding: "utf-8"
+    }));
+}
+async function handleUploadGame(secrets, name, type, tags, desc, buffer, signal) {
+    if (typeof secrets !== "string" || secrets.length !== 2048)
+        throw new Error("Invalid token");
+    if (typeof name !== "string" || (name = name.trim()).length < 1 || name.length > 256)
+        throw new Error("Invalid game name");
+    if (typeof tags !== "string" || (tags = tags.toLowerCase().trim()).length > 300)
+        throw new Error("Invalid game labels");
+    if (typeof desc !== "string" || (desc = desc.trim()).length > 5000)
+        throw new Error("Invalid game description");
+    if (!ArrayBuffer.isView(buffer) || buffer.byteLength < 1 || buffer.byteLength > 26214400)
+        throw new Error("Invalid game file buffer");
+    let uid;
+    let ext;
+    switch (type) {
+        case "html5":
+            ext = ".zip";
+            break;
+        case "flash":
+            ext = ".swf";
+            break;
+        case "dos":
+            ext = ".jsdos";
+            break;
+        default:
+            throw new Error("Invalid game type");
+    }
+    {
+        const list = JSON.parse(await fs.promises.readFile("./local/users.json", {
+            signal: signal,
+            encoding: "utf-8"
+        }));
+        for (const k of Object.keys(list)) {
+            const v = list[k];
+            if (v.secrets === secrets) {
+                uid = v.uid;
+                break;
+            }
+        }
+    }
+    if (uid == null)
+        throw new Error("Invalid credentials");
+    const file = Path.join("/games/", type, name.toLowerCase().replace(/[^0-9a-z\-]/g, (ch) => {
+        switch (ch) {
+            case "-":
+            case " ":
+            case "\t":
+            case "\n":
+                return "-";
+            default:
+                return "";
+        }
+    }) + ext);
+    {
+        const absFile = Path.join("./local/", file);
+        if (fs.existsSync(absFile))
+            throw new Error("Game already exists on the server");
+        await fs.promises.writeFile(absFile, buffer, {
+            mode: 0o600,
+            signal: signal
+        });
+        const list = JSON.parse(fs.readFileSync("./local/games/index.json", "utf-8"));
+        list.push({
+            name: name,
+            type: type,
+            tags: tags,
+            desc: desc,
+            file: file,
+            date: Date.now(),
+            user: uid
+        });
+        fs.writeFileSync("./local/games/index.json", JSON.stringify(list, void 0, "\t"), {
             mode: 0o600,
             flush: true,
             encoding: "utf-8"
@@ -752,6 +696,12 @@ async function handleFetch(path, data, signal) {
             return await handlePostFileMessage(data[0], data[1], data[2], signal);
         case 8 /* SIOPath.postmessage */:
             return await handlePostMessage(data[0], data[1], data[2], signal);
+        case 13 /* SIOPath.uploadGame */:
+            return await handleUploadGame(data[0], data[1], data[2], data[3], data[4], data[5], signal);
+        case 15 /* SIOPath.getCount */:
+            return await handleGetCount(signal);
+        case 14 /* SIOPath.count */:
+            return await handleCount(data, signal);
         default:
             throw new Error("Invalid path: " + path);
     }
@@ -787,6 +737,10 @@ fs.mkdirSync("./local/avatar", { mode: 0o700, recursive: true });
 fs.mkdirSync("./local/chrome", { mode: 0o700, recursive: true });
 fs.mkdirSync("./local/models", { mode: 0o700, recursive: true });
 fs.mkdirSync("./local/sessions", { mode: 0o700, recursive: true });
+//////////////////////////////////////////////////
+// Pre-init files
+//////////////////////////////////////////////////
+const defaultAvatar = fs.readFileSync("./res/user.png");
 //////////////////////////////////////////////////
 // GPU Worker
 //////////////////////////////////////////////////
@@ -1010,9 +964,7 @@ _io_.on("connection", (socket) => {
             try {
                 fs.rmSync(dataDir, {
                     force: true,
-                    recursive: true,
-                    maxRetries: 10,
-                    retryDelay: 500
+                    recursive: true
                 });
             }
             catch (err) { }
@@ -1024,9 +976,7 @@ _io_.on("connection", (socket) => {
             try {
                 fs.rmSync(dataDir, {
                     force: true,
-                    recursive: true,
-                    maxRetries: 10,
-                    retryDelay: 500
+                    recursive: true
                 });
             }
             catch (err) { }

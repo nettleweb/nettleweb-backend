@@ -43,7 +43,12 @@ declare global {
 		discorduserinfo = 6,
 		requestmessages = 7,
 		postFileMessage = 12,
-		postmessage = 8
+		postmessage = 8,
+
+		// misc operations
+		count = 14,
+		getCount = 15,
+		uploadGame = 13
 	}
 }
 export { };

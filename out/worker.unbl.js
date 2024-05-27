@@ -52,7 +52,7 @@ const chrome = await puppeteer.launch({
         "--hide-scrollbars"
     ]
 });
-const stubImage = fs.readFileSync("./res/loading.jpg").buffer;
+const stubImage = fs.readFileSync("./res/loading.jpg");
 function checkRewriteURL(url) {
     switch (url.protocol) {
         case "http:":
@@ -88,7 +88,7 @@ async function updatePageSettings(page) {
         longitude: 0,
         accuracy: 0
     });
-    await page.setUserAgent("Mozilla/5.0 (X11; Linux x86_64; rv:123.0) Gecko/20100101 Firefox/123.0", {
+    await page.setUserAgent("Mozilla/5.0 (X11; Linux x86_64; rv:125.0) Gecko/20100101 Firefox/125.0", {
         architecture: "",
         bitness: "",
         brands: [],
@@ -322,7 +322,7 @@ const loop = async () => {
         let buffer;
         try {
             if (await page.evaluate("document.readyState") !== "loading") {
-                buffer = (await page.screenshot({
+                buffer = await page.screenshot({
                     type: "jpeg",
                     quality: 50,
                     encoding: "binary",
@@ -331,7 +331,7 @@ const loop = async () => {
                     omitBackground: true,
                     optimizeForSpeed: true,
                     captureBeyondViewport: false
-                })).buffer;
+                });
             }
         }
         catch (err) { }
