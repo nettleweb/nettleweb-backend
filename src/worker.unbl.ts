@@ -308,6 +308,31 @@ async function exitListener() {
 	process.exit(0);
 }
 
+async function loop() {
+	const page = pages[focused];
+	if (page != null) {
+		let buffer: Buffer | undefined;
+
+		try {
+			if (await page.evaluate("document.readyState") !== "loading") {
+				buffer = await page.screenshot({
+					type: "jpeg",
+					quality: 70,
+					encoding: "binary",
+					fullPage: false,
+					fromSurface: false,
+					omitBackground: true,
+					optimizeForSpeed: true,
+					captureBeyondViewport: false
+				});
+			}
+		} catch (err) { }
+
+		port.postMessage(["frame", buffer || stubImage]);
+	}
+	setTimeout(loop, 100);
+}
+
 process.on("SIGHUP", exitListener);
 process.on("SIGINT", exitListener);
 process.on("SIGTERM", exitListener);
@@ -346,31 +371,6 @@ port.on("message", (args: any[]) => {
 			break;
 	}
 });
-
-const loop = async () => {
-	const page = pages[focused];
-	if (page != null) {
-		let buffer: Buffer | undefined;
-
-		try {
-			if (await page.evaluate("document.readyState") !== "loading") {
-				buffer = await page.screenshot({
-					type: "jpeg",
-					quality: 50,
-					encoding: "binary",
-					fullPage: false,
-					fromSurface: false,
-					omitBackground: true,
-					optimizeForSpeed: true,
-					captureBeyondViewport: false
-				});
-			}
-		} catch (err) { }
-
-		port.postMessage(["frame", buffer || stubImage]);
-	}
-	setTimeout(loop, 100);
-};
 
 port.postMessage(["session_ready", {
 	width: data.width,

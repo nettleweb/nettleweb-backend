@@ -1,14 +1,35 @@
 import fs from "fs";
 import dns from "dns";
-import url from "url";
 import Path from "path"
 import http from "http";
+import https from "https";
 import crypto from "crypto";
 import worker from "worker_threads";
 import AsyncLock from "./AsyncLock.js";
 import * as discord from "discord.js";
 import { Server, Socket } from "socket.io";
 import { Token, getLlama } from "node-llama-cpp";
+
+function sendHttpRequest(url: URL, body: import("stream").Readable, method: string, headers: Record<string, any>, signal: AbortSignal): Promise<http.IncomingMessage> {
+	const outgoing = https.request(url, {
+		protocol: "https:",
+		host: url.host,
+		port: url.port,
+		path: url.href.slice(url.origin.length),
+		signal: signal,
+		method: method,
+		headers: headers,
+		setHost: true,
+		maxHeaderSize: 8192
+	});
+
+	body.pipe(outgoing, { end: true });
+
+	return new Promise((resolve, reject) => {
+		outgoing.on("response", (res) => resolve(res));
+		outgoing.on("error", (err) => reject(err));
+	});
+}
 
 function handleRequest(req: http.IncomingMessage, res: http.ServerResponse) {
 	const method = req.method;
@@ -19,6 +40,58 @@ function handleRequest(req: http.IncomingMessage, res: http.ServerResponse) {
 	if (method == null || rawPath == null || host == null) {
 		res.writeHead(400, "", { "Content-Type": "text/plain" });
 		res.end("400 Bad Request", "utf-8");
+		return;
+	}
+
+	if (host === "gh.whitespider.dev") {
+		const controller = new AbortController();
+		req.on("error", (err) => controller.abort(err));
+		res.on("error", (err) => controller.abort(err));
+		res.on("close", () => controller.abort());
+		delete headers["host"];
+
+		sendHttpRequest(new URL("https://github.com" + rawPath), req, method, headers, controller.signal).then((msg) => {
+			const status = msg.statusCode || 200;
+			const headers = msg.headers;
+
+			if (status >= 200 && status < 300) {
+				delete headers["x-frame-options"];
+				delete headers["content-security-policy"];
+				delete headers["access-control-allow-origin"];
+				delete headers["access-control-allow-methods"];
+				delete headers["access-control-allow-headers"];
+
+				headers["Referrer-Policy"] = "no-referrer";
+				headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=(), accelerometer=(), display-capture=(), browsing-topics=(), screen-wake-lock=()";
+				headers["Content-Security-Policy"] = "base-uri 'self'; sandbox allow-forms allow-modals allow-pointer-lock allow-popups allow-same-origin allow-scripts; upgrade-insecure-requests";
+
+				res.writeHead(200, "", headers);
+
+				if (method === "HEAD")
+					res.end();
+				else
+					msg.pipe(res, { end: true });
+			} else {
+				const loc = headers.location || "";
+				const smsg = msg.statusMessage || "";
+
+				if (status >= 300 && status < 400 && loc.length > 0)
+					res.writeHead(status, smsg, { "Location": loc, "Content-Type": "text/plain" });
+				else
+					res.writeHead(status, smsg, { "Content-Type": "text/plain" });
+
+				if (method === "HEAD")
+					res.end();
+				else if (smsg.length > 0)
+					res.end(status.toString(10) + " " + smsg, "utf-8");
+				else
+					res.end(status.toString(10), "utf-8");
+			}
+		}).catch((err) => {
+			console.error("HTTP relay request error", err);
+			res.writeHead(500, "", { "Content-Type": "text/plain" });
+			res.end("500 Internal Server Error", "utf-8");
+		});
 		return;
 	}
 
@@ -41,18 +114,15 @@ function handleRequest(req: http.IncomingMessage, res: http.ServerResponse) {
 			return;
 	}
 
-	if (host.endsWith(".unbioctium.com")) {
-		res.writeHead(301, "", {
-			"Content-Type": "text/plain",
-			"Location": "https://unbioctium.com/"
-		});
-	} else {
-		res.writeHead(301, "", {
-			"Content-Type": "text/plain",
-			"Location": "https://whitespider.dev/"
-		});
-	}
-	res.end("301 Moved Permanently", "utf-8");
+	if (host.endsWith(".unbioctium.com"))
+		res.writeHead(301, "", { "Content-Type": "text/plain", "Location": "https://unbioctium.com/" });
+	else
+		res.writeHead(301, "", { "Content-Type": "text/plain", "Location": "https://whitespider.dev/" });
+
+	if (method === "HEAD")
+		res.end();
+	else
+		res.end("301 Moved Permanently", "utf-8");
 }
 
 async function fetchJSON(url: string | URL, signal: AbortSignal): Promise<any> {
@@ -1002,14 +1072,16 @@ client.on("messageUpdate", (omsg, nmsg) => {
 // HTTP Server
 //////////////////////////////////////////////////
 
-const httpServer = http.createServer({
-	noDelay: false,
+const httpServer = https.createServer({
+	key: fs.readFileSync("./local/ssl/key.txt", "utf-8"),
+	cert: fs.readFileSync("./local/ssl/cert.txt", "utf-8"),
+	noDelay: true,
 	keepAlive: false,
 	maxHeaderSize: 8192,
 	requestTimeout: 15000,
 }, void 0);
 
-httpServer.listen(80, "0.0.0.0", 255, () => {
+httpServer.listen(443, "0.0.0.0", 255, () => {
 	let address = httpServer.address() || "unknown address";
 	if (typeof address !== "string")
 		address = address.address + ":" + address.port;
@@ -1044,7 +1116,7 @@ const _io_ = new Server(httpServer, {
 	cleanupEmptyChildNamespaces: true
 });
 _io_.on("connection", (socket) => {
-	let endSession: (() => void) | undefined;
+	let endSession: (() => void) | null;
 
 	socket.on("error", (err) => {
 		console.error("socket error: ", err);
@@ -1083,7 +1155,7 @@ _io_.on("connection", (socket) => {
 			errorOnExist: true
 		});
 
-		const thread = new worker.Worker(url.fileURLToPath(import.meta.resolve("./worker.unbl.js")), {
+		const thread = new worker.Worker(Path.join(import.meta.dirname, "worker.unbl.js"), {
 			name: "Handler",
 			stdin: false,
 			stdout: false,
@@ -1094,16 +1166,16 @@ _io_.on("connection", (socket) => {
 				height: Math.max(Math.min(height, landscape ? 720 : 1280), 300),
 				dataDir: dataDir,
 				landscape: landscape
-			},
-			resourceLimits: {
-				maxOldGenerationSizeMb: 256,
-				maxYoungGenerationSizeMb: 32,
-				codeRangeSizeMb: 64,
-				stackSizeMb: 8
 			}
 		});
 		const callback = (...args: any[]) => {
 			thread.postMessage(args);
+		};
+		const es = endSession = () => {
+			endSession = null;
+			socket.offAny(callback);
+			thread.removeAllListeners();
+			thread.postMessage(["stop"]);
 		};
 
 		socket.onAny(callback);
@@ -1112,33 +1184,30 @@ _io_.on("connection", (socket) => {
 		});
 		thread.on("error", (err) => {
 			console.error("Worker Error: ", err);
-			socket.offAny(callback);
-			thread.removeAllListeners();
-			try {
+			if (endSession === es) {
+				endSession = null;
+				socket.offAny(callback);
+				thread.removeAllListeners();
+			}
+			if (fs.existsSync(dataDir)) {
 				fs.rmSync(dataDir, {
 					force: true,
 					recursive: true
 				});
-			} catch (err) { }
-			endSession = void 0;
+			}
 		});
 		thread.on("exit", () => {
-			socket.offAny(callback);
-			thread.removeAllListeners();
-			try {
+			if (endSession === es) {
+				socket.offAny(callback);
+				thread.removeAllListeners();
+			}
+			if (fs.existsSync(dataDir)) {
 				fs.rmSync(dataDir, {
 					force: true,
 					recursive: true
 				});
-			} catch (err) { }
-			endSession = void 0
+			}
 		});
-		endSession = () => {
-			socket.offAny(callback);
-			thread.removeAllListeners();
-			thread.postMessage(["stop"]);
-			endSession = void 0;
-		};
 	});
 
 	socket.on("ncs", () => {
@@ -1152,7 +1221,7 @@ _io_.on("connection", (socket) => {
 			if (i >= 0)
 				chatSockets.splice(i, 1);
 
-			endSession = void 0;
+			endSession = null;
 		};
 
 		chatSockets.push(socket);
@@ -1264,7 +1333,7 @@ _io_.on("connection", (socket) => {
 		}
 
 		gpuLock.unlock();
-		endSession = void 0;
+		endSession = null;
 	});
 
 	// socket.on("netreq", async (id: string, url: string | URL, method: string, headers: any) => {
@@ -1296,10 +1365,7 @@ _io_.on("connection", (socket) => {
 	// 			break;
 	// 		case "https:":
 	// 			outgoing = https.request({
-	// 				protocol: "https:",
-	// 				host: url.host,
-	// 				port: url.port,
-	// 				path: url.href.slice(url.origin.length),
+
 	// 				signal: signal,
 	// 				method: method,
 	// 				headers: headers,
