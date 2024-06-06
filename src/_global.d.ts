@@ -13,6 +13,20 @@ declare global {
 		readonly prototype: AsyncLock;
 	}
 
+	export const enum UserVip {
+		gold = 3,
+		diamond = 4
+	}
+	export interface UserInfo {
+		readonly id: string;
+		readonly uid: string;
+		readonly vip: UserVip | null;
+		readonly name: string;
+		readonly email: string;
+		readonly secrets: string;
+		readonly password: string | null;
+	}
+
 	export interface MessageFile {
 		readonly name: string;
 		readonly type: string;
@@ -33,6 +47,7 @@ declare global {
 		login = 0,
 		login2 = 10,
 		register = 11,
+		validate = 16,
 		userinfo = 1,
 		userdata = 2,
 		changeid = 3,

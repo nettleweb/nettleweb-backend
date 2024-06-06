@@ -5,10 +5,12 @@ import http from "http";
 import https from "https";
 import crypto from "crypto";
 import worker from "worker_threads";
+import process from "process";
 import AsyncLock from "./AsyncLock.js";
 import * as discord from "discord.js";
 import { Server, Socket } from "socket.io";
 import { Token, getLlama } from "node-llama-cpp";
+import { ClassicLevel } from "classic-level";
 
 function sendHttpRequest(url: URL, body: import("stream").Readable, method: string, headers: Record<string, any>, signal: AbortSignal): Promise<http.IncomingMessage> {
 	const outgoing = https.request(url, {
@@ -50,7 +52,18 @@ function handleRequest(req: http.IncomingMessage, res: http.ServerResponse) {
 		res.on("close", () => controller.abort());
 		delete headers["host"];
 
-		sendHttpRequest(new URL("https://github.com" + rawPath), req, method, headers, controller.signal).then((msg) => {
+		const url = new URL("https://github.com" + rawPath);
+		if (url.pathname === "/robots.txt") {
+			res.writeHead(200, "", { "Content-Type": "text/plain" });
+			if (method === "HEAD")
+				res.end();
+			else
+				res.end("User-agent: *\nDisallow: /\n");
+
+			return;
+		}
+
+		sendHttpRequest(url, req, method, headers, controller.signal).then((msg) => {
 			const status = msg.statusCode || 200;
 			const headers = msg.headers;
 
@@ -125,14 +138,13 @@ function handleRequest(req: http.IncomingMessage, res: http.ServerResponse) {
 		res.end("301 Moved Permanently", "utf-8");
 }
 
-async function fetchJSON(url: string | URL, signal: AbortSignal): Promise<any> {
+async function fetchJSON(url: string | URL): Promise<any> {
 	try {
 		const res = await fetch(url, {
 			method: "GET",
 			headers: {
 				"Accept": "application/json"
-			},
-			signal: signal
+			}
 		});
 		return res.ok ? await res.json() : null;
 	} catch (err) {
@@ -141,14 +153,13 @@ async function fetchJSON(url: string | URL, signal: AbortSignal): Promise<any> {
 	}
 }
 
-async function fetchBuffer(url: string | URL, signal: AbortSignal): Promise<ArrayBuffer | null> {
+async function fetchBuffer(url: string | URL): Promise<ArrayBuffer | null> {
 	try {
 		const res = await fetch(url, {
 			method: "GET",
 			headers: {
 				"Accept": "application/json"
-			},
-			signal: signal
+			}
 		});
 		return res.ok ? await res.arrayBuffer() : null;
 	} catch (err) {
@@ -157,11 +168,11 @@ async function fetchBuffer(url: string | URL, signal: AbortSignal): Promise<Arra
 	}
 }
 
-async function handleLogin(token: string, signal: AbortSignal): Promise<string> {
+async function handleLogin(token: string): Promise<string> {
 	if (typeof token !== "string" || token.length === 0)
 		throw new Error("Invalid token");
 
-	const user = await fetchJSON("https://www.googleapis.com/oauth2/v1/userinfo?alt=json&access_token=" + encodeURIComponent(token), signal);
+	const user = await fetchJSON("https://www.googleapis.com/oauth2/v1/userinfo?alt=json&access_token=" + encodeURIComponent(token));
 	if (user == null)
 		throw new Error("Failed to retrieve user data.");
 
@@ -171,163 +182,132 @@ async function handleLogin(token: string, signal: AbortSignal): Promise<string> 
 	if (!user.verified_email)
 		throw new Error("The account does not have a verified email.");
 
-	const list = JSON.parse(await fs.promises.readFile("./local/users.json", {
-		signal: signal,
-		encoding: "utf-8"
-	}));
+	let uid = await emailDB.get(email);
+	if (uid != null)
+		return (await userDB.get(uid)).secrets;
 
-	let id: string | null = null;
+	// generate uid
+	uid = Date.now().toString(36);
 
-	for (const k of Object.keys(list)) {
-		if (list[k].email === email) {
-			id = k;
-			break;
-		}
+	// generate username
+	let id: string;
+	{
+		const i = email.indexOf("@", 4);
+		if (i >= 4)
+			id = email.slice(0, i);
+		else
+			id = "User" + Date.now().toString(16);
+		while ((await idDB.get(id)) != null)
+			id += Math.floor(Math.random() * 36).toString(36);
 	}
 
-	if (id == null) {
-		id = email.slice(0, email.indexOf("@", 5)) || Math.floor(Math.random() * 10000000).toString(8);
-		while (list[id] != null)
-			id += Math.floor(Math.random() * 36).toString(36);
+	// generate account access token
+	let secrets: string = "";
+	for (const n of crypto.getRandomValues(new Uint8Array(new ArrayBuffer(1024), 0, 1024)))
+		secrets += n.toString(16).padStart(2, "0");
 
-		// generate account secrets
-		let secrets: string = "";
-		for (const ch of crypto.getRandomValues(new Uint8Array(new ArrayBuffer(1024), 0, 1024)))
-			secrets += ch.toString(16).padStart(2, "0");
+	// write account data to database
+	await idDB.put(id, uid);
+	await emailDB.put(email, uid);
+	await secretsDB.put(secrets, uid);
+	await userDB.put(uid, {
+		id: id,
+		uid: uid,
+		vip: null,
+		name: user.name || "",
+		email: email,
+		secrets: secrets,
+		password: null
+	});
 
-		// generate uid
-		const uid = Date.now().toString(36);
-
-		list[id] = {
-			vip: null,
-			uid: uid,
-			name: user.name,
-			email: email,
-			secrets: secrets
-		};
-		fs.writeFileSync("./local/users.json", JSON.stringify(list, void 0, "\t"), {
-			mode: 0o600,
-			flush: true,
-			encoding: "utf-8"
-		});
-
-		const avatar: ArrayBuffer | null = await fetchBuffer(user.picture, signal);
-		if (avatar != null) {
-			fs.writeFileSync("./local/avatar/" + uid + ".jpg", Buffer.from(avatar), {
+	// save user avatar
+	{
+		const buf: ArrayBuffer | null = await fetchBuffer(user.picture);
+		if (buf != null) {
+			fs.writeFileSync("./local/avatar/" + uid + ".jpg", Buffer.from(buf), {
 				mode: 0o600,
 				flush: true
 			});
 		}
-
-		return secrets;
 	}
 
-	return list[id].secrets;
+	return secrets;
 }
 
-async function handleLogin2(user: string, pass: string, signal: AbortSignal): Promise<string> {
+async function handleLogin2(user: string, pass: string): Promise<string> {
 	if (typeof user !== "string" || (user = user.trim().toLowerCase()).length < 4 || user.length > 20 || !/^[\-a-z0-9]+$/.test(user))
 		throw new Error("Invalid user ID");
 	if (typeof pass !== "string" || pass.length < 8 || pass.length > 30)
 		throw new Error("Invalid password");
 
-	const info = JSON.parse(await fs.promises.readFile("./local/users.json", {
-		signal: signal,
-		encoding: "utf-8"
-	}))[user];
-
-	if (info == null)
+	const uid = await idDB.get(user);
+	if (uid == null)
 		throw new Error("User does not exist: " + user);
 
-	const password = info.password;
-	if (password == null || password !== pass)
-		throw new Error("Incorrect password");
+	const info = await userDB.get(uid);
+	if (info == null)
+		throw new Error("Internal database error.");
+
+	{
+		const pw = info.password;
+		if (pw == null || pw !== pass)
+			throw new Error("Incorrect password.");
+	}
 
 	return info.secrets;
 }
 
-async function handleRegister(user: string, pass: string, signal: AbortSignal): Promise<string> {
+async function handleRegister(user: string, pass: string): Promise<string> {
 	if (typeof user !== "string" || (user = user.trim().toLowerCase()).length < 4 || user.length > 20 || !/^[\-a-z0-9]+$/.test(user))
 		throw new Error("Invalid user ID");
 	if (typeof pass !== "string" || pass.length < 8 || pass.length > 30)
 		throw new Error("Invalid password");
+	// if (typeof email !== "string" || email.length < 6 || email.length > 320 || !/(?:[a-z0-9!#$%&'*+/=?^_`{|}~-]+(?:\.[a-z0-9!#$%&'*+/=?^_`{|}~-]+)*|"(?:[\x01-\x08\x0b\x0c\x0e-\x1f\x21\x23-\x5b\x5d-\x7f]|\\[\x01-\x09\x0b\x0c\x0e-\x7f])*")@(?:(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z0-9](?:[a-z0-9-]*[a-z0-9])?|\[(?:(?:(2(5[0-5]|[0-4][0-9])|1[0-9][0-9]|[1-9]?[0-9]))\.){3}(?:(2(5[0-5]|[0-4][0-9])|1[0-9][0-9]|[1-9]?[0-9])|[a-z0-9-]*[a-z0-9]:(?:[\x01-\x08\x0b\x0c\x0e-\x1f\x21-\x5a\x53-\x7f]|\\[\x01-\x09\x0b\x0c\x0e-\x7f])+)\])/.test(email))
+	// 	throw new Error("Invalid email");
 
-	const list = JSON.parse(await fs.promises.readFile("./local/users.json", {
-		signal: signal,
-		encoding: "utf-8"
-	}));
-
-	if (user in list)
+	// check for user existance
+	let uid = await idDB.get(user);
+	if (uid != null)
 		throw new Error("User already exists: " + user);
 
-	// generate account secrets
-	let secrets: string = "";
-	for (const ch of crypto.getRandomValues(new Uint8Array(new ArrayBuffer(1024), 0, 1024)))
-		secrets += ch.toString(16).padStart(2, "0");
-
 	// generate uid
-	const uid = Date.now().toString(10);
+	uid = Date.now().toString(10);
 
-	list[user] = {
-		vip: null,
+	// generate account access token
+	let secrets: string = "";
+	for (const n of crypto.getRandomValues(new Uint8Array(new ArrayBuffer(1024), 0, 1024)))
+		secrets += n.toString(16).padStart(2, "0");
+
+	// write account data to database
+	await idDB.put(user, uid);
+	await secretsDB.put(secrets, uid);
+	await userDB.put(uid, {
+		id: user,
 		uid: uid,
+		vip: null,
 		name: "",
 		email: "",
 		secrets: secrets,
 		password: pass
-	};
-	fs.writeFileSync("./local/users.json", JSON.stringify(list, void 0, "\t"), {
-		mode: 0o600,
-		flush: true,
-		encoding: "utf-8"
 	});
 
 	return secrets;
 }
 
-function handleUserInfoSync(uid: string): any {
-	const list = JSON.parse(fs.readFileSync("./local/users.json", "utf-8"));
-
-	let info = null;
-
-	for (const k of Object.keys(list)) {
-		const v = list[k];
-		if (v.uid === uid) {
-			v.id = k;
-			info = v;
-			break;
-		}
+async function handleValidate(secrets: string): Promise<boolean> {
+	if (typeof secrets === "string" && secrets.length === 2048) {
+		return (await secretsDB.get(secrets)) != null;
 	}
-
-	const avatar = "./local/avatar/" + uid + ".jpg";
-
-	return {
-		id: info.id,
-		//uid: info.uid,
-		vip: info.vip,
-		avatar: fs.existsSync(avatar) ? fs.readFileSync(avatar) : defaultAvatar
-	};
+	return false;
 }
 
-async function handleUserInfo(uid: string, signal: AbortSignal): Promise<any> {
-	if (typeof uid !== "string" || uid.length === 0)
+async function handleUserInfo(uid: string): Promise<any> {
+	if (typeof uid !== "string" || uid.length === 0 || uid.length > 100)
 		throw new Error("Invalid UID");
 
-	const list = JSON.parse(await fs.promises.readFile("./local/users.json", {
-		signal: signal,
-		encoding: "utf-8"
-	}));
-
-	let info = null;
-
-	for (const k of Object.keys(list)) {
-		const v = list[k];
-		if (v.uid === uid) {
-			v.id = k;
-			info = v;
-			break;
-		}
-	}
+	const info = await userDB.get(uid);
+	if (info == null)
+		throw new Error("No matching users found: " + uid);
 
 	const avatar = "./local/avatar/" + uid + ".jpg";
 
@@ -335,119 +315,73 @@ async function handleUserInfo(uid: string, signal: AbortSignal): Promise<any> {
 		id: info.id,
 		uid: info.uid,
 		vip: info.vip,
-		avatar: fs.existsSync(avatar) ? await fs.promises.readFile(avatar, {
-			signal: signal
-		}) : defaultAvatar
+		avatar: fs.existsSync(avatar) ? fs.readFileSync(avatar) : defaultAvatar
 	};
 }
 
-async function handleUserData(secrets: string, signal: AbortSignal): Promise<any> {
+async function handleUserData(secrets: string): Promise<any> {
 	if (typeof secrets !== "string" || secrets.length !== 2048)
 		throw new Error("Invalid token");
 
-	const list = JSON.parse(await fs.promises.readFile("./local/users.json", {
-		signal: signal,
-		encoding: "utf-8"
-	}));
-
-	let info = null;
-
-	for (const k of Object.keys(list)) {
-		const v = list[k];
-		if (v.secrets === secrets) {
-			v.id = k;
-			info = v;
-			break;
-		}
-	}
-
-	if (info == null)
+	const uid = await secretsDB.get(secrets);
+	if (uid == null)
 		throw new Error("Invalid credentials");
 
-	const uid = info.uid;
+	const info: UserInfo = await userDB.get(uid);
+	if (info == null)
+		throw new Error("Internal database error");
+
 	const avatar = "./local/avatar/" + uid + ".jpg";
 
 	return {
 		id: info.id,
-		uid: uid,
+		uid: info.uid,
 		vip: info.vip,
 		name: info.name,
 		email: info.email,
-		avatar: fs.existsSync(avatar) ? await fs.promises.readFile(avatar, {
-			signal: signal
-		}) : defaultAvatar
+		avatar: fs.existsSync(avatar) ? fs.readFileSync(avatar) : defaultAvatar
 	};
 }
 
-async function handleChangeId(secrets: string, newId: string, signal: AbortSignal): Promise<void> {
+async function handleChangeId(secrets: string, newId: string): Promise<void> {
 	if (typeof secrets !== "string" || secrets.length !== 2048)
 		throw new Error("Invalid token");
 	if (typeof newId !== "string" || (newId = newId.trim().toLowerCase()).length < 4 || newId.length > 20 || !/^[\-a-z0-9]+$/.test(newId))
 		throw new Error("Invalid new ID");
 
-	const list = JSON.parse(await fs.promises.readFile("./local/users.json", {
-		signal: signal,
-		encoding: "utf-8"
-	}));
-
-	if (newId in list)
-		throw new Error("User already exists: " + newId);
-
-	let info = null;
-
-	for (const k of Object.keys(list)) {
-		const v = list[k];
-		if (v.secrets === secrets) {
-			delete list[k];
-			info = v;
-			break;
-		}
-	}
-
-	if (info == null)
+	const uid = await secretsDB.get(secrets);
+	if (uid == null)
 		throw new Error("Invalid credentials");
+	if ((await idDB.get(newId)) != null)
+		throw new Error("User already exists: " + user);
 
-	list[newId] = info;
-	fs.writeFileSync("./local/users.json", JSON.stringify(list, void 0, "\t"), {
-		mode: 0o600,
-		flush: true,
-		encoding: "utf-8"
-	});
+	const info: UserInfo = await userDB.get(uid);
+	if (info == null)
+		throw new Error("Internal database error");
+
+	await idDB.del(info.id);
+	await idDB.put(newId, uid);
+	(info as any).id = newId;
+	await userDB.put(uid, info);
 }
 
-async function handleChangeAvatar(secrets: string, img: Buffer, signal: AbortSignal): Promise<void> {
+async function handleChangeAvatar(secrets: string, img: Buffer): Promise<void> {
 	if (typeof secrets !== "string" || secrets.length !== 2048)
 		throw new Error("Invalid token");
 	if (!ArrayBuffer.isView(img) || img.byteLength < 1 || img.byteLength > 2097152)
 		throw new Error("Invalid image data");
 
-	let uid: string | null = null;
-
-	{
-		const list = JSON.parse(await fs.promises.readFile("./local/users.json", {
-			signal: signal,
-			encoding: "utf-8"
-		}));
-
-		for (const k of Object.keys(list)) {
-			const v = list[k];
-			if (v.secrets === secrets) {
-				uid = v.uid;
-				break;
-			}
-		}
-	}
-
+	const uid = await secretsDB.get(secrets);
 	if (uid == null)
 		throw new Error("Invalid credentials");
 
 	fs.writeFileSync("./local/avatar/" + uid + ".jpg", img, {
-		mode: 0o600,
+		mode: 0o700,
 		flush: true
 	});
 }
 
-async function handleChangePassword(secrets: string, curPass: string, newPass: string, signal: AbortSignal): Promise<void> {
+async function handleChangePassword(secrets: string, curPass: string, newPass: string): Promise<void> {
 	if (typeof secrets !== "string" || secrets.length !== 2048)
 		throw new Error("Invalid token");
 	if (typeof curPass !== "string" || curPass.length < 8 || curPass.length > 30)
@@ -455,40 +389,26 @@ async function handleChangePassword(secrets: string, curPass: string, newPass: s
 	if (typeof newPass !== "string" || newPass.length < 8 || newPass.length > 30)
 		throw new Error("Invalid password");
 
-	const list = JSON.parse(await fs.promises.readFile("./local/users.json", {
-		signal: signal,
-		encoding: "utf-8"
-	}));
-
-	let info = null;
-
-	for (const k of Object.keys(list)) {
-		const v = list[k];
-		if (v.secrets === secrets) {
-			info = v;
-			break;
-		}
-	}
-
-	if (info == null)
+	const uid = await secretsDB.get(secrets);
+	if (uid == null)
 		throw new Error("Invalid credentials");
+
+	const info: UserInfo = await userDB.get(uid);
+	if (info == null)
+		throw new Error("Internal database error");
 
 	{
 		const p = info.password;
 		if ((p == null && curPass !== "CHANGEME!") || (p != null && curPass !== p))
 			throw new Error("Incorrect current password");
 
-		info.password = newPass;
+		(info as any).password = newPass;
 	}
 
-	fs.writeFileSync("./local/users.json", JSON.stringify(list, void 0, "\t"), {
-		mode: 0o600,
-		flush: true,
-		encoding: "utf-8"
-	});
+	await userDB.put(uid, info);
 }
 
-async function handleRequestMessages(chId: string, bef: string | undefined, aft: string | undefined, signal: AbortSignal): Promise<any> {
+async function handleRequestMessages(chId: string, bef: string | undefined, aft: string | undefined): Promise<any> {
 	if (typeof chId !== "string" || chId.length === 0)
 		throw new Error("Invalid channel ID");
 
@@ -532,13 +452,9 @@ async function handleRequestMessages(chId: string, bef: string | undefined, aft:
 		}
 
 		if (author.id === user.id) {
-			const uid = JSON.parse(await fs.promises.readFile("./local/msgs.json", {
-				signal: signal,
-				encoding: "utf-8"
-			}))[msg.id];
-
+			const uid = await msgDB.get(msgId);
 			if (uid != null) {
-				const { id, vip, avatar } = await handleUserInfo(uid, signal);
+				const { id, vip, avatar } = await handleUserInfo(uid);
 				messages.push({
 					id: msgId,
 					msg: text.slice(text.indexOf("\n") + 1),
@@ -567,7 +483,7 @@ async function handleRequestMessages(chId: string, bef: string | undefined, aft:
 	return messages;
 }
 
-async function handlePostFileMessage(secrets: string, chId: string, files: any[], signal: AbortSignal): Promise<void> {
+async function handlePostFileMessage(secrets: string, chId: string, files: any[]): Promise<void> {
 	if (typeof secrets !== "string" || secrets.length !== 2048)
 		throw new Error("Invalid token");
 	if (typeof chId !== "string" || chId.length === 0)
@@ -575,31 +491,13 @@ async function handlePostFileMessage(secrets: string, chId: string, files: any[]
 	if (!Array.isArray(files) || files.length < 1 || files.length > 10)
 		throw new Error("Invalid attachment data");
 
-	let uid: string | null = null;
-	let vip: number | null = null;
-	let user: string | null = null;
-
-	{
-		const list = JSON.parse(await fs.promises.readFile("./local/users.json", {
-			signal: signal,
-			encoding: "utf-8"
-		}));
-
-		for (const k of Object.keys(list)) {
-			const v = list[k];
-			if (v.secrets === secrets) {
-				uid = v.uid;
-				vip = v.vip;
-				user = k;
-				break;
-			}
-		}
-	}
-
+	const uid = await secretsDB.get(secrets);
 	if (uid == null)
 		throw new Error("Invalid credentials");
-	if (user == null)
-		throw new Error("User data is corrupted: " + uid);
+
+	const info: UserInfo = await userDB.get(uid);
+	if (info == null)
+		throw new Error("Internal database error");
 
 	const channel = await client.channels.fetch(chId, {
 		cache: true,
@@ -626,39 +524,37 @@ async function handlePostFileMessage(secrets: string, chId: string, files: any[]
 	const avatar = "./local/avatar/" + uid + ".jpg";
 	const avatarBuf = fs.existsSync(avatar) ? fs.readFileSync(avatar) : defaultAvatar;
 
-	files.length = 0;
-	for (const f of msg.attachments.values()) {
-		files.push({
-			type: f.contentType || "application/octet-stream",
-			name: f.name,
-			url: f.url
-		});
-	}
-
-	for (const socket of chatSockets) {
-		socket.emit("msg", chId, {
-			id: msgId,
-			msg: "",
-			uid: uid,
-			vip: vip,
-			user: user,
-			icon: avatarBuf,
-			files: files
-		});
+	{
+		files.length = 0;
+		for (const f of msg.attachments.values()) {
+			files.push({
+				type: f.contentType || "application/octet-stream",
+				name: f.name,
+				url: f.url
+			});
+		}
 	}
 
 	{
-		const list = JSON.parse(fs.readFileSync("./local/msgs.json", "utf-8"));
-		list[msgId] = uid;
-		fs.writeFileSync("./local/msgs.json", JSON.stringify(list, void 0, "\t"), {
-			mode: 0o600,
-			flush: true,
-			encoding: "utf-8"
-		});
+		const { id, vip } = info;
+
+		for (const socket of chatSockets) {
+			socket.emit("msg", chId, {
+				id: msgId,
+				msg: "",
+				uid: uid,
+				vip: vip,
+				user: id,
+				icon: avatarBuf,
+				files: files
+			});
+		}
 	}
+
+	await msgDB.put(msgId, uid);
 }
 
-async function handlePostMessage(secrets: string, chId: string, text: string, signal: AbortSignal): Promise<void> {
+async function handlePostMessage(secrets: string, chId: string, text: string): Promise<void> {
 	if (typeof secrets !== "string" || secrets.length !== 2048)
 		throw new Error("Invalid token");
 	if (typeof chId !== "string" || chId.length === 0)
@@ -666,31 +562,13 @@ async function handlePostMessage(secrets: string, chId: string, text: string, si
 	if (typeof text !== "string" || ((text = text.trim())).length === 0)
 		throw new Error("Invalid message");
 
-	let uid: string | null = null;
-	let vip: number | null = null;
-	let user: string | null = null;
-
-	{
-		const list = JSON.parse(await fs.promises.readFile("./local/users.json", {
-			signal: signal,
-			encoding: "utf-8"
-		}));
-
-		for (const k of Object.keys(list)) {
-			const v = list[k];
-			if (v.secrets === secrets) {
-				uid = v.uid;
-				vip = v.vip;
-				user = k;
-				break;
-			}
-		}
-	}
-
+	const uid = await secretsDB.get(secrets);
 	if (uid == null)
 		throw new Error("Invalid credentials");
-	if (user == null)
-		throw new Error("User data is corrupted: " + uid);
+
+	const info: UserInfo = await userDB.get(uid);
+	if (info == null)
+		throw new Error("Internal database error");
 
 	const channel = await client.channels.fetch(chId, {
 		cache: true,
@@ -722,56 +600,26 @@ async function handlePostMessage(secrets: string, chId: string, text: string, si
 	const avatar = "./local/avatar/" + uid + ".jpg";
 	const avatarBuf = fs.existsSync(avatar) ? fs.readFileSync(avatar) : defaultAvatar;
 
-	for (const socket of chatSockets) {
-		socket.emit("msg", chId, {
-			id: msgId,
-			msg: text,
-			uid: uid,
-			vip: vip,
-			user: user,
-			icon: avatarBuf,
-			files: []
-		});
-	}
-
 	{
-		const list = JSON.parse(fs.readFileSync("./local/msgs.json", "utf-8"));
-		list[msgId] = uid;
-		fs.writeFileSync("./local/msgs.json", JSON.stringify(list, void 0, "\t"), {
-			mode: 0o600,
-			flush: true,
-			encoding: "utf-8"
-		});
+		const { id, vip } = info;
+
+		for (const socket of chatSockets) {
+			socket.emit("msg", chId, {
+				id: msgId,
+				msg: "",
+				uid: uid,
+				vip: vip,
+				user: id,
+				icon: avatarBuf,
+				files: []
+			});
+		}
 	}
+
+	await msgDB.put(msgId, uid);
 }
 
-async function handleCount(id: any, signal: AbortSignal): Promise<void> {
-	if (typeof id !== "number" || !Number.isSafeInteger(id) || id < 1640995200000 || id > Date.now())
-		throw new Error("Invalid entry ID");
-
-	const data = JSON.parse(await fs.promises.readFile("./local/count.txt", {
-		signal: signal,
-		encoding: "utf-8"
-	}));
-
-	id = id.toString(36);
-	data[id] = (data[id] || 0) + 1;
-
-	await fs.promises.writeFile("./local/count.txt", JSON.stringify(data, void 0, "\t"), {
-		mode: 0o600,
-		signal: signal,
-		encoding: "utf-8"
-	});
-}
-
-async function handleGetCount(signal: AbortSignal): Promise<any> {
-	return JSON.parse(await fs.promises.readFile("./local/count.txt", {
-		signal: signal,
-		encoding: "utf-8"
-	}));
-}
-
-async function handleUploadGame(secrets: string, name: string, type: string, tags: string, desc: string, buffer: Buffer, signal: AbortSignal): Promise<void> {
+async function handleUploadGame(secrets: string, name: string, type: string, tags: string, desc: string, buffer: Buffer): Promise<void> {
 	if (typeof secrets !== "string" || secrets.length !== 2048)
 		throw new Error("Invalid token");
 	if (typeof name !== "string" || (name = name.trim()).length < 1 || name.length > 256)
@@ -783,9 +631,11 @@ async function handleUploadGame(secrets: string, name: string, type: string, tag
 	if (!ArrayBuffer.isView(buffer) || buffer.byteLength < 1 || buffer.byteLength > 26214400)
 		throw new Error("Invalid game file buffer");
 
-	let uid: string | undefined;
-	let ext: string | undefined;
+	const uid = await secretsDB.get(secrets);
+	if (uid == null)
+		throw new Error("Invalid credentials");
 
+	let ext: string | undefined;
 	switch (type) {
 		case "html5":
 			ext = ".zip";
@@ -799,24 +649,6 @@ async function handleUploadGame(secrets: string, name: string, type: string, tag
 		default:
 			throw new Error("Invalid game type");
 	}
-
-	{
-		const list = JSON.parse(await fs.promises.readFile("./local/users.json", {
-			signal: signal,
-			encoding: "utf-8"
-		}));
-
-		for (const k of Object.keys(list)) {
-			const v = list[k];
-			if (v.secrets === secrets) {
-				uid = v.uid;
-				break;
-			}
-		}
-	}
-
-	if (uid == null)
-		throw new Error("Invalid credentials");
 
 	const file = Path.join("/games/", type, name.toLowerCase().replace(/[^0-9a-z\-]/g, (ch) => {
 		switch (ch) {
@@ -835,9 +667,9 @@ async function handleUploadGame(secrets: string, name: string, type: string, tag
 		if (fs.existsSync(absFile))
 			throw new Error("Game already exists on the server");
 
+		// do not use sync here, this could increase server latency
 		await fs.promises.writeFile(absFile, buffer, {
 			mode: 0o600,
-			signal: signal
 		});
 
 		const list = JSON.parse(fs.readFileSync("./local/games/index.json", "utf-8"));
@@ -858,39 +690,78 @@ async function handleUploadGame(secrets: string, name: string, type: string, tag
 	}
 }
 
-async function handleFetch(path: SIOPath, data: any, signal: AbortSignal): Promise<any> {
+function handleGetCount(): any {
+	return JSON.parse(fs.readFileSync("./local/count.txt", "utf-8"));
+}
+
+function handleCount(id: any) {
+	if (typeof id !== "number" || !Number.isSafeInteger(id) || id < 1640995200000 || id > Date.now())
+		throw new Error("Invalid entry ID");
+
+	const data = JSON.parse(fs.readFileSync("./local/count.txt", "utf-8"));
+	id = id.toString(36);
+	data[id] = (data[id] || 0) + 1;
+
+	fs.writeFileSync("./local/count.txt", JSON.stringify(data, void 0, "\t"), {
+		mode: 0o600,
+		flush: true,
+		encoding: "utf-8"
+	});
+}
+
+async function handleFetch(path: SIOPath, data: any): Promise<any> {
 	switch (path) {
 		case SIOPath.login:
-			return await handleLogin(data, signal);
+			return await handleLogin(data);
 		case SIOPath.login2:
-			return await handleLogin2(data[0], data[1], signal);
+			return await handleLogin2(data[0], data[1]);
 		case SIOPath.register:
-			return await handleRegister(data[0], data[1], signal);
+			return await handleRegister(data[0], data[1]);
+		case SIOPath.validate:
+			return await handleValidate(data);
 		case SIOPath.userinfo:
-			return await handleUserInfo(data, signal);
+			return await handleUserInfo(data);
 		case SIOPath.userdata:
-			return await handleUserData(data, signal);
+			return await handleUserData(data);
 		case SIOPath.changeid:
-			return await handleChangeId(data[0], data[1], signal);
+			return await handleChangeId(data[0], data[1]);
 		case SIOPath.changeavatar:
-			return await handleChangeAvatar(data[0], data[1], signal);
+			return await handleChangeAvatar(data[0], data[1]);
 		case SIOPath.changePassword:
-			return await handleChangePassword(data[0], data[1], data[2], signal);
+			return await handleChangePassword(data[0], data[1], data[2]);
 		case SIOPath.requestmessages:
-			return await handleRequestMessages(data[0], data[1], data[2], signal);
+			return await handleRequestMessages(data[0], data[1], data[2]);
 		case SIOPath.postFileMessage:
-			return await handlePostFileMessage(data[0], data[1], data[2], signal);
+			return await handlePostFileMessage(data[0], data[1], data[2]);
 		case SIOPath.postmessage:
-			return await handlePostMessage(data[0], data[1], data[2], signal);
+			return await handlePostMessage(data[0], data[1], data[2]);
 		case SIOPath.uploadGame:
-			return await handleUploadGame(data[0], data[1], data[2], data[3], data[4], data[5], signal);
+			return await handleUploadGame(data[0], data[1], data[2], data[3], data[4], data[5]);
 		case SIOPath.getCount:
-			return await handleGetCount(signal);
+			return handleGetCount();
 		case SIOPath.count:
-			return await handleCount(data, signal);
+			return handleCount(data);
 		default:
 			throw new Error("Invalid path: " + path);
 	}
+}
+
+async function handleSignal(signal: string) {
+	await gpuLock; gpuLock.lock();
+	stderr.write("Received signal: " + signal + "\n");
+	stderr.write("Stopping services...");
+
+	httpServer.closeAllConnections();
+	await httpServer[Symbol.asyncDispose]();
+
+	await idDB.close();
+	await msgDB.close();
+	await emailDB.close();
+	await secretsDB.close();
+
+	await client.destroy();
+	await userDB.close();
+	process.exit(0);
 }
 
 function requestCB(req: http.IncomingMessage, res: http.ServerResponse) {
@@ -905,7 +776,7 @@ function requestCB(req: http.IncomingMessage, res: http.ServerResponse) {
 
 function upgradeCB(req: http.IncomingMessage, socket: import("stream").Duplex, head: Buffer) {
 	const path = req.url;
-	if (path == null || !path.startsWith("/__api_/"))
+	if (path == null || !path.startsWith("/_api_/"))
 		socket.end("Forbidden", "utf-8");
 }
 
@@ -918,6 +789,30 @@ function errorCB(err: Error) {
 ////////////////////////////////////////////////////////////
 // INIT
 ////////////////////////////////////////////////////////////
+const { env, stdin, stdout, stderr } = process;
+stdin.setEncoding("utf-8");
+stdin.setDefaultEncoding("utf-8");
+stdout.setEncoding("utf-8");
+stdout.setDefaultEncoding("utf-8");
+stderr.setEncoding("utf-8");
+stderr.setDefaultEncoding("utf-8");
+
+for (const k of Object.getOwnPropertyNames(Object.setPrototypeOf(env, null)))
+	delete env[k];
+
+env["HOME"] = "/tmp/__tmp_" + Date.now().toString(36);
+env["PATH"] = "/sbin:/bin"
+env["LANG"] = "C.UTF-8";
+env["LC_ALL"] = "C.UTF-8";
+
+process.chdir(Path.dirname(import.meta.dirname));
+process.on("unhandledRejection", () => {
+	// ignore
+});
+process.on("uncaughtException", (error, origin) => {
+	stderr.write("Uncaught error: " + origin + "\n");
+	console.error(error);
+});
 
 dns.setDefaultResultOrder("ipv4first");
 dns.setServers(["1.1.1.1", "1.0.0.1"]);
@@ -935,13 +830,86 @@ fs.mkdirSync("./local/sessions", { mode: 0o700, recursive: true });
 // Pre-init files
 //////////////////////////////////////////////////
 
+// const transport = nodemailer.createTransport({
+// 	host: "smtp.gmail.com",
+// 	port: 465,
+// 	secure: true,
+// 	service: "Gmail",
+// 	auth: {
+// 		type: "login",
+// 		user: "noreply7154de0e@gmail.com",
+// 		pass: "zhuk cpqv fmuu yjtu",
+// 	}
+// });
+
 const defaultAvatar = fs.readFileSync("./res/user.png");
+
+//////////////////////////////////////////////////
+// User Database
+//////////////////////////////////////////////////
+
+const userDB = new ClassicLevel<string, UserInfo>("./local/users/secrets/", {
+	keyEncoding: "utf8",
+	valueEncoding: "json",
+	errorIfExists: false,
+	createIfMissing: true
+});
+
+await userDB.open({
+	cacheSize: 8388608,
+	maxFileSize: 1048576,
+	maxOpenFiles: 500,
+	multithreading: false,
+	writeBufferSize: 2097152
+});
+
+const idDB = userDB.sublevel<string, string>("!_id_!", {
+	separator: "\n",
+	keyEncoding: "utf8",
+	valueEncoding: "utf8"
+});
+const msgDB = userDB.sublevel<string, string>("!_ms_!", {
+	separator: "\n",
+	keyEncoding: "utf8",
+	valueEncoding: "utf8"
+});
+const emailDB = userDB.sublevel<string, string>("!_em_!", {
+	separator: "\n",
+	keyEncoding: "utf8",
+	valueEncoding: "utf8"
+});
+const secretsDB = userDB.sublevel<string, string>("!_sc_!", {
+	separator: "\n",
+	keyEncoding: "utf8",
+	valueEncoding: "utf8"
+});
+
+await idDB.open({
+	passive: false,
+	errorIfExists: false,
+	createIfMissing: true
+});
+await msgDB.open({
+	passive: false,
+	errorIfExists: false,
+	createIfMissing: true
+});
+await emailDB.open({
+	passive: false,
+	errorIfExists: false,
+	createIfMissing: true
+});
+await secretsDB.open({
+	passive: false,
+	errorIfExists: false,
+	createIfMissing: true
+});
 
 //////////////////////////////////////////////////
 // GPU Worker
 //////////////////////////////////////////////////
 
-const gpuLock: AsyncLock = new AsyncLock();
+const gpuLock: globalThis.AsyncLock = new AsyncLock();
 
 const llama = await getLlama({
 	gpu: "cuda",
@@ -1000,7 +968,7 @@ console.log("Logged in as " + user.tag);
 
 const chatSockets: Socket[] = [];
 
-client.on("messageCreate", (msg) => {
+client.on("messageCreate", async (msg) => {
 	const text = msg.content.trim();
 	const msgId = msg.id;
 	const author = msg.author;
@@ -1016,10 +984,10 @@ client.on("messageCreate", (msg) => {
 	}
 
 	if (author.id === user.id) {
-		const uid = JSON.parse(fs.readFileSync("./local/msgs.json", "utf-8"))[msgId];
+		const uid = await msgDB.get(msgId);
 		if (uid != null) {
-			const { id, vip, avatar } = handleUserInfoSync(uid);
-			const content = text.slice(text.indexOf("\n") + 1);
+			const { id, vip, avatar } = await handleUserInfo(uid);
+			const content = text.slice(text.indexOf("\n", 1) + 1);
 
 			for (const socket of chatSockets) {
 				socket.emit("msg", channel, {
@@ -1096,7 +1064,7 @@ httpServer.on("error", errorCB);
 // socket.io
 //////////////////////////////////////////////////
 
-const _io_ = new Server(httpServer, {
+const io = new Server(httpServer, {
 	path: "/_api_/",
 	cors: {
 		origin: true,
@@ -1115,7 +1083,7 @@ const _io_ = new Server(httpServer, {
 	destroyUpgradeTimeout: 1000,
 	cleanupEmptyChildNamespaces: true
 });
-_io_.on("connection", (socket) => {
+io.on("connection", (socket) => {
 	let endSession: (() => void) | null;
 
 	socket.on("error", (err) => {
@@ -1233,17 +1201,11 @@ _io_.on("connection", (socket) => {
 			return;
 		}
 
-		const controller = new AbortController();
-		const callback = () => controller.abort();
-		socket.on("disconnect", callback);
-
-		handleFetch(path, data, controller.signal)
+		handleFetch(path, data)
 			.then((data) => {
-				socket.off("disconnect", callback);
 				socket.emit("res", id, data);
 			}).catch((err) => {
 				console.error(err);
-				socket.off("disconnect", callback);
 				socket.emit("res", id, void 0, String(err));
 			});
 	});
@@ -1448,3 +1410,8 @@ _io_.on("connection", (socket) => {
 	// 	});
 	// });
 });
+
+process.on("SIGHUP", handleSignal);
+process.on("SIGINT", handleSignal);
+process.on("SIGTERM", handleSignal);
+process.on("SIGQUIT", handleSignal);

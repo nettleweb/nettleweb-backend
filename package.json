@@ -5,13 +5,11 @@
 	"version": "0.0.1",
 	"homepage": "https://github.com/whitespider-dev/whitespider-backend#readme",
 	"description": "WhiteSpider Unblocker Backend",
+	"bin": "bin.js",
 	"main": "main.js",
 	"type": "module",
-	"files": [
-		"/out/",
-		"main.js",
-		"package.json"
-	],
+	"types": "./types/types.d.ts",
+	"files": [],
 	"keywords": [],
 	"engines": {
 		"node": ">=18.17.1",
@@ -26,10 +24,12 @@
 		"url": "git+https://github.com/whitespider-dev/whitespider-backend.git"
 	},
 	"dependencies": {
-		"cbjf": "^0.0.3",
-		"discord.js": "^14.15.1",
+		"@types/nodemailer": "^6.4.15",
+		"classic-level": "^1.4.1",
+		"discord.js": "^14.15.3",
 		"node-llama-cpp": "^3.0.0-beta.17",
-		"puppeteer": "^22.7.1",
+		"nodemailer": "^6.9.13",
+		"puppeteer": "^22.10.0",
 		"socket.io": "^4.7.5"
 	},
 	"devDependencies": {

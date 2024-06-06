@@ -1,4 +1,4 @@
-const AsyncLock: globalThis.AsyncLockConstructor = class AsyncLock implements globalThis.AsyncLock {
+export default class AsyncLock implements globalThis.AsyncLock {
 	#v0: boolean = false;
 	#g0: Function[] = [];
 
@@ -40,5 +40,3 @@ const AsyncLock: globalThis.AsyncLockConstructor = class AsyncLock implements gl
 		this.#v0 = false;
 	}
 };
-
-export default AsyncLock;

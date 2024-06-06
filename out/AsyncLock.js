@@ -1,4 +1,4 @@
-const AsyncLock = class AsyncLock {
+export default class AsyncLock {
     #v0 = false;
     #g0 = [];
     static {
@@ -33,5 +33,5 @@ const AsyncLock = class AsyncLock {
         cbs.length = 0;
         this.#v0 = false;
     }
-};
-export default AsyncLock;
+}
+;
