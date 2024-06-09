@@ -8,9 +8,11 @@ import worker from "worker_threads";
 import process from "process";
 import AsyncLock from "./AsyncLock.js";
 import * as discord from "discord.js";
+import * as nodemailer from "nodemailer";
 import { Server, Socket } from "socket.io";
 import { Token, getLlama } from "node-llama-cpp";
 import { ClassicLevel } from "classic-level";
+import { AbstractLevel } from "abstract-level";
 
 function sendHttpRequest(url: URL, body: import("stream").Readable, method: string, headers: Record<string, any>, signal: AbortSignal): Promise<http.IncomingMessage> {
 	const outgoing = https.request(url, {
@@ -138,6 +140,25 @@ function handleRequest(req: http.IncomingMessage, res: http.ServerResponse) {
 		res.end("301 Moved Permanently", "utf-8");
 }
 
+async function optGet<K, V>(db: AbstractLevel<any, K, V>, key: K): Promise<V | null> {
+	try {
+		return await db.get(key);
+	} catch (err) {
+		return null;
+	}
+}
+
+async function optUserInfo(uid: string): Promise<UserInfo | null> {
+	try {
+		return JSON.parse(await userDB.get(uid));
+	} catch (err) {
+		return null;
+	}
+}
+async function putUserInfo(uid: string, info: UserInfo) {
+	await userDB.put(uid, JSON.stringify(info, void 0, "\t"));
+}
+
 async function fetchJSON(url: string | URL): Promise<any> {
 	try {
 		const res = await fetch(url, {
@@ -182,9 +203,9 @@ async function handleLogin(token: string): Promise<string> {
 	if (!user.verified_email)
 		throw new Error("The account does not have a verified email.");
 
-	let uid = await emailDB.get(email);
+	let uid = await optGet(emailDB, email);
 	if (uid != null)
-		return (await userDB.get(uid)).secrets;
+		return (JSON.parse(await userDB.get(uid))).secrets;
 
 	// generate uid
 	uid = Date.now().toString(36);
@@ -197,7 +218,7 @@ async function handleLogin(token: string): Promise<string> {
 			id = email.slice(0, i);
 		else
 			id = "User" + Date.now().toString(16);
-		while ((await idDB.get(id)) != null)
+		while ((await optGet(idDB, id)) != null)
 			id += Math.floor(Math.random() * 36).toString(36);
 	}
 
@@ -210,7 +231,7 @@ async function handleLogin(token: string): Promise<string> {
 	await idDB.put(id, uid);
 	await emailDB.put(email, uid);
 	await secretsDB.put(secrets, uid);
-	await userDB.put(uid, {
+	await putUserInfo(uid, {
 		id: id,
 		uid: uid,
 		vip: null,
@@ -240,11 +261,11 @@ async function handleLogin2(user: string, pass: string): Promise<string> {
 	if (typeof pass !== "string" || pass.length < 8 || pass.length > 30)
 		throw new Error("Invalid password");
 
-	const uid = await idDB.get(user);
+	const uid = await optGet(idDB, user);
 	if (uid == null)
 		throw new Error("User does not exist: " + user);
 
-	const info = await userDB.get(uid);
+	const info = await optUserInfo(uid);
 	if (info == null)
 		throw new Error("Internal database error.");
 
@@ -266,7 +287,7 @@ async function handleRegister(user: string, pass: string): Promise<string> {
 	// 	throw new Error("Invalid email");
 
 	// check for user existance
-	let uid = await idDB.get(user);
+	let uid = await optGet(idDB, user);
 	if (uid != null)
 		throw new Error("User already exists: " + user);
 
@@ -281,7 +302,7 @@ async function handleRegister(user: string, pass: string): Promise<string> {
 	// write account data to database
 	await idDB.put(user, uid);
 	await secretsDB.put(secrets, uid);
-	await userDB.put(uid, {
+	await putUserInfo(uid, {
 		id: user,
 		uid: uid,
 		vip: null,
@@ -295,17 +316,14 @@ async function handleRegister(user: string, pass: string): Promise<string> {
 }
 
 async function handleValidate(secrets: string): Promise<boolean> {
-	if (typeof secrets === "string" && secrets.length === 2048) {
-		return (await secretsDB.get(secrets)) != null;
-	}
-	return false;
+	return typeof secrets === "string" && secrets.length === 2048 && (await optGet(secretsDB, secrets)) != null;
 }
 
 async function handleUserInfo(uid: string): Promise<any> {
 	if (typeof uid !== "string" || uid.length === 0 || uid.length > 100)
 		throw new Error("Invalid UID");
 
-	const info = await userDB.get(uid);
+	const info = await optUserInfo(uid);
 	if (info == null)
 		throw new Error("No matching users found: " + uid);
 
@@ -323,11 +341,11 @@ async function handleUserData(secrets: string): Promise<any> {
 	if (typeof secrets !== "string" || secrets.length !== 2048)
 		throw new Error("Invalid token");
 
-	const uid = await secretsDB.get(secrets);
+	const uid = await optGet(secretsDB, secrets);
 	if (uid == null)
 		throw new Error("Invalid credentials");
 
-	const info: UserInfo = await userDB.get(uid);
+	const info = await optUserInfo(uid);
 	if (info == null)
 		throw new Error("Internal database error");
 
@@ -349,20 +367,20 @@ async function handleChangeId(secrets: string, newId: string): Promise<void> {
 	if (typeof newId !== "string" || (newId = newId.trim().toLowerCase()).length < 4 || newId.length > 20 || !/^[\-a-z0-9]+$/.test(newId))
 		throw new Error("Invalid new ID");
 
-	const uid = await secretsDB.get(secrets);
+	const uid = await optGet(secretsDB, secrets);
 	if (uid == null)
 		throw new Error("Invalid credentials");
-	if ((await idDB.get(newId)) != null)
-		throw new Error("User already exists: " + user);
+	if ((await optGet(idDB, newId)) != null)
+		throw new Error("User already exists: " + newId);
 
-	const info: UserInfo = await userDB.get(uid);
+	const info = await optUserInfo(uid);
 	if (info == null)
 		throw new Error("Internal database error");
 
 	await idDB.del(info.id);
 	await idDB.put(newId, uid);
 	(info as any).id = newId;
-	await userDB.put(uid, info);
+	await putUserInfo(uid, info);
 }
 
 async function handleChangeAvatar(secrets: string, img: Buffer): Promise<void> {
@@ -371,7 +389,7 @@ async function handleChangeAvatar(secrets: string, img: Buffer): Promise<void> {
 	if (!ArrayBuffer.isView(img) || img.byteLength < 1 || img.byteLength > 2097152)
 		throw new Error("Invalid image data");
 
-	const uid = await secretsDB.get(secrets);
+	const uid = await optGet(secretsDB, secrets);
 	if (uid == null)
 		throw new Error("Invalid credentials");
 
@@ -389,11 +407,11 @@ async function handleChangePassword(secrets: string, curPass: string, newPass: s
 	if (typeof newPass !== "string" || newPass.length < 8 || newPass.length > 30)
 		throw new Error("Invalid password");
 
-	const uid = await secretsDB.get(secrets);
+	const uid = await optGet(secretsDB, secrets);
 	if (uid == null)
 		throw new Error("Invalid credentials");
 
-	const info: UserInfo = await userDB.get(uid);
+	const info = await optUserInfo(uid);
 	if (info == null)
 		throw new Error("Internal database error");
 
@@ -405,7 +423,7 @@ async function handleChangePassword(secrets: string, curPass: string, newPass: s
 		(info as any).password = newPass;
 	}
 
-	await userDB.put(uid, info);
+	await putUserInfo(uid, info);
 }
 
 async function handleRequestMessages(chId: string, bef: string | undefined, aft: string | undefined): Promise<any> {
@@ -452,7 +470,7 @@ async function handleRequestMessages(chId: string, bef: string | undefined, aft:
 		}
 
 		if (author.id === user.id) {
-			const uid = await msgDB.get(msgId);
+			const uid = await optGet(msgDB, msgId);
 			if (uid != null) {
 				const { id, vip, avatar } = await handleUserInfo(uid);
 				messages.push({
@@ -491,11 +509,11 @@ async function handlePostFileMessage(secrets: string, chId: string, files: any[]
 	if (!Array.isArray(files) || files.length < 1 || files.length > 10)
 		throw new Error("Invalid attachment data");
 
-	const uid = await secretsDB.get(secrets);
+	const uid = await optGet(secretsDB, secrets);
 	if (uid == null)
 		throw new Error("Invalid credentials");
 
-	const info: UserInfo = await userDB.get(uid);
+	const info = await optUserInfo(uid);
 	if (info == null)
 		throw new Error("Internal database error");
 
@@ -562,11 +580,11 @@ async function handlePostMessage(secrets: string, chId: string, text: string): P
 	if (typeof text !== "string" || ((text = text.trim())).length === 0)
 		throw new Error("Invalid message");
 
-	const uid = await secretsDB.get(secrets);
+	const uid = await optGet(secretsDB, secrets);
 	if (uid == null)
 		throw new Error("Invalid credentials");
 
-	const info: UserInfo = await userDB.get(uid);
+	const info = await optUserInfo(uid);
 	if (info == null)
 		throw new Error("Internal database error");
 
@@ -588,8 +606,9 @@ async function handlePostMessage(secrets: string, chId: string, text: string): P
 			throw new Error("Unsupported channel type: " + channel.type);
 	}
 
+	const { id, vip } = info;
 	const msgId = (await channel.send({
-		content: "**" + user + ":**\n" + text,
+		content: "**" + id + ":**\n" + text,
 		allowedMentions: {
 			parse: [],
 			roles: [],
@@ -597,16 +616,14 @@ async function handlePostMessage(secrets: string, chId: string, text: string): P
 		}
 	})).id;
 
-	const avatar = "./local/avatar/" + uid + ".jpg";
-	const avatarBuf = fs.existsSync(avatar) ? fs.readFileSync(avatar) : defaultAvatar;
-
 	{
-		const { id, vip } = info;
+		const avatar = "./local/avatar/" + uid + ".jpg";
+		const avatarBuf = fs.existsSync(avatar) ? fs.readFileSync(avatar) : defaultAvatar;
 
 		for (const socket of chatSockets) {
 			socket.emit("msg", chId, {
 				id: msgId,
-				msg: "",
+				msg: text,
 				uid: uid,
 				vip: vip,
 				user: id,
@@ -631,7 +648,7 @@ async function handleUploadGame(secrets: string, name: string, type: string, tag
 	if (!ArrayBuffer.isView(buffer) || buffer.byteLength < 1 || buffer.byteLength > 26214400)
 		throw new Error("Invalid game file buffer");
 
-	const uid = await secretsDB.get(secrets);
+	const uid = await optGet(secretsDB, secrets);
 	if (uid == null)
 		throw new Error("Invalid credentials");
 
@@ -747,12 +764,12 @@ async function handleFetch(path: SIOPath, data: any): Promise<any> {
 }
 
 async function handleSignal(signal: string) {
-	await gpuLock; gpuLock.lock();
+	if (closing) return; closing = true;
 	stderr.write("Received signal: " + signal + "\n");
 	stderr.write("Stopping services...");
 
+	io.disconnectSockets(true);
 	httpServer.closeAllConnections();
-	await httpServer[Symbol.asyncDispose]();
 
 	await idDB.close();
 	await msgDB.close();
@@ -789,21 +806,13 @@ function errorCB(err: Error) {
 ////////////////////////////////////////////////////////////
 // INIT
 ////////////////////////////////////////////////////////////
-const { env, stdin, stdout, stderr } = process;
+const { stdin, stdout, stderr } = process;
 stdin.setEncoding("utf-8");
 stdin.setDefaultEncoding("utf-8");
 stdout.setEncoding("utf-8");
 stdout.setDefaultEncoding("utf-8");
 stderr.setEncoding("utf-8");
 stderr.setDefaultEncoding("utf-8");
-
-for (const k of Object.getOwnPropertyNames(Object.setPrototypeOf(env, null)))
-	delete env[k];
-
-env["HOME"] = "/tmp/__tmp_" + Date.now().toString(36);
-env["PATH"] = "/sbin:/bin"
-env["LANG"] = "C.UTF-8";
-env["LC_ALL"] = "C.UTF-8";
 
 process.chdir(Path.dirname(import.meta.dirname));
 process.on("unhandledRejection", () => {
@@ -830,6 +839,8 @@ fs.mkdirSync("./local/sessions", { mode: 0o700, recursive: true });
 // Pre-init files
 //////////////////////////////////////////////////
 
+let closing: boolean = false;
+
 // const transport = nodemailer.createTransport({
 // 	host: "smtp.gmail.com",
 // 	port: 465,
@@ -848,9 +859,9 @@ const defaultAvatar = fs.readFileSync("./res/user.png");
 // User Database
 //////////////////////////////////////////////////
 
-const userDB = new ClassicLevel<string, UserInfo>("./local/users/secrets/", {
+const userDB = new ClassicLevel<string, string>("./local/users/", {
 	keyEncoding: "utf8",
-	valueEncoding: "json",
+	valueEncoding: "utf8",
 	errorIfExists: false,
 	createIfMissing: true
 });
@@ -984,7 +995,7 @@ client.on("messageCreate", async (msg) => {
 	}
 
 	if (author.id === user.id) {
-		const uid = await msgDB.get(msgId);
+		const uid = await optGet(msgDB, msgId);
 		if (uid != null) {
 			const { id, vip, avatar } = await handleUserInfo(uid);
 			const content = text.slice(text.indexOf("\n", 1) + 1);
@@ -1084,6 +1095,11 @@ const io = new Server(httpServer, {
 	cleanupEmptyChildNamespaces: true
 });
 io.on("connection", (socket) => {
+	if (closing) {
+		socket.disconnect(true);
+		return;
+	}
+
 	let endSession: (() => void) | null;
 
 	socket.on("error", (err) => {
@@ -1297,118 +1313,6 @@ io.on("connection", (socket) => {
 		gpuLock.unlock();
 		endSession = null;
 	});
-
-	// socket.on("netreq", async (id: string, url: string | URL, method: string, headers: any) => {
-	// 	if (typeof url !== "string" || typeof method !== "string" || headers == null || typeof headers !== "object") {
-	// 		socket.disconnect(true);
-	// 		return;
-	// 	}
-
-	// 	const controller = new AbortController();
-	// 	const signal = controller.signal;
-
-	// 	const disCb = () => controller.abort();
-	// 	socket.on("disconnect", disCb);
-
-	// 	let outgoing: http.ClientRequest;
-
-	// 	switch ((url = new URL(url)).protocol) {
-	// 		case "http:":
-	// 			outgoing = http.request({
-	// 				protocol: "http:",
-	// 				host: url.host,
-	// 				port: url.port,
-	// 				path: url.href.slice(url.origin.length),
-	// 				signal: signal,
-	// 				method: method,
-	// 				headers: headers,
-	// 				setHost: true
-	// 			});
-	// 			break;
-	// 		case "https:":
-	// 			outgoing = https.request({
-
-	// 				signal: signal,
-	// 				method: method,
-	// 				headers: headers,
-	// 				setHost: true
-	// 			});
-	// 			break;
-	// 		default:
-	// 			throw new Error("Unsupport URL protocol: " + url.protocol);
-	// 	}
-
-	// 	{
-	// 		const dataCb = (msgId: string, data: ArrayBufferView) => {
-	// 			if (msgId === id)
-	// 				outgoing.write(data);
-	// 		};
-	// 		const endCb = (msgId: string) => {
-	// 			if (msgId === id) {
-	// 				socket.off("data", dataCb);
-	// 				socket.off("end", endCb);
-	// 				outgoing.end();
-	// 			}
-	// 		};
-
-	// 		socket.on("data", dataCb);
-	// 		socket.on("end", endCb);
-	// 	}
-
-	// 	outgoing.on("response", (res) => {
-	// 		socket.off("disconnect", disCb);
-
-	// 		const headers: Record<string, any> = res.headers;
-	// 		for (const k of Object.keys(headers)) {
-	// 			const v = headers[k];
-	// 			if (typeof v === "string")
-	// 				headers[k] = [v];
-	// 		}
-	// 		socket.emit("head", id, res.statusCode || 200, res.statusMessage || "", headers);
-
-	// 		const abortCb = (msgId: string) => {
-	// 			if (msgId === id) {
-	// 				res.removeAllListeners();
-	// 				res.destroy();
-
-	// 				socket.off("abort", abortCb);
-	// 				controller.abort();
-	// 			}
-	// 		};
-	// 		socket.on("abort", abortCb);
-	// 		socket.on("disconnect", abortCb);
-
-	// 		res.on("error", (err) => {
-	// 			socket.off("disconnect", abortCb);
-	// 			socket.off("abort", abortCb);
-	// 			res.removeAllListeners();
-	// 			res.destroy();
-
-	// 			console.error("Response read error: ", err);
-	// 			socket.emit("err", id, String(err));
-	// 		});
-	// 		res.on("data", (data) => {
-	// 			socket.emit("data", id, data);
-	// 		});
-	// 		res.on("end", () => {
-	// 			res.removeAllListeners();
-	// 			res.destroy();
-
-	// 			socket.off("disconnect", abortCb);
-	// 			socket.off("abort", abortCb);
-	// 			socket.emit("end", id);
-	// 		});
-	// 	});
-	// 	outgoing.on("upgrade", (res, dup, head) => {
-	// 		res.destroy();
-	// 		dup.destroy();
-	// 		socket.emit("err", id, "Invalid remote response");
-	// 	});
-	// 	outgoing.on("error", (err) => {
-	// 		console.error("Network request error: ", err);
-	// 		socket.emit("err", id, String(err));
-	// 	});
-	// });
 });
 
 process.on("SIGHUP", handleSignal);

@@ -1,7 +1,5 @@
 declare global {
-	export module globalThis {
-		export var window: any;
-	}
+	export type nul = null | void | undefined;
 
 	export interface AsyncLock extends PromiseLike<void> {
 		readonly locked: boolean;
@@ -35,8 +33,8 @@ declare global {
 	export interface Message {
 		readonly id: string;
 		readonly msg: string;
-		readonly uid?: string;
-		readonly vip?: number;
+		readonly uid?: string | nul;
+		readonly vip?: number | nul;
 		readonly user: string;
 		readonly icon: string | Buffer;
 		readonly files: MessageFile[];
