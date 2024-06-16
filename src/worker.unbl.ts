@@ -7,13 +7,8 @@ const port = worker.parentPort!;
 if (worker.isMainThread)
 	throw new Error("Invalid worker context");
 
-const data: {
-	readonly touch: boolean;
-	readonly width: number;
-	readonly height: number;
-	readonly dataDir: string;
-	readonly landscape: boolean;
-} = Object.freeze(Object.setPrototypeOf(worker.workerData, null));
+const { touch, width, height, dataDir, landscape } = worker.workerData;
+const stubImage = fs.readFileSync("./res/loading.jpg");
 const pages: (puppeteer.Page | undefined)[] = [];
 
 let focused: number = -1;
@@ -25,7 +20,7 @@ const chrome = await puppeteer.launch({
 	product: "chrome",
 	timeout: 10000,
 	headless: true,
-	userDataDir: data.dataDir,
+	userDataDir: dataDir,
 	handleSIGHUP: false,
 	handleSIGINT: false,
 	handleSIGTERM: false,
@@ -62,8 +57,6 @@ const chrome = await puppeteer.launch({
 		"--hide-scrollbars"
 	]
 });
-
-const stubImage = fs.readFileSync("./res/loading.jpg");
 
 type MouseEvent = { readonly type: "mousedown" | "mouseup" | "mousemove"; readonly x: number; readonly y: number; readonly button: puppeteer.MouseButton; };
 type TouchEvent = { readonly type: "touchstart" | "touchend" | "touchmove"; readonly x: number; readonly y: number; };
@@ -106,9 +99,9 @@ async function updatePageSettings(page: puppeteer.Page) {
 	await page.setCacheEnabled(true);
 	await page.setJavaScriptEnabled(true);
 	await page.setGeolocation({
+		accuracy: 1,
 		latitude: 0,
-		longitude: 0,
-		accuracy: 0
+		longitude: 0
 	});
 	await page.setUserAgent("Mozilla/5.0 (X11; Linux x86_64; rv:125.0) Gecko/20100101 Firefox/125.0", {
 		architecture: "",
@@ -123,11 +116,11 @@ async function updatePageSettings(page: puppeteer.Page) {
 		wow64: false
 	});
 	await page.setViewport({
-		width: data.width,
-		height: data.height,
+		width: width,
+		height: height,
 		isMobile: false,
-		hasTouch: data.touch,
-		isLandscape: data.landscape,
+		hasTouch: touch,
+		isLandscape: landscape,
 		deviceScaleFactor: 1
 	});
 
@@ -303,8 +296,14 @@ async function dispatchEvent(event: Event) {
 	}
 }
 
-async function exitListener() {
+async function stop() {
 	await chrome.close();
+	await fs.promises.rm(dataDir, {
+		force: true,
+		recursive: true,
+		maxRetries: 20,
+		retryDelay: 200
+	});
 	process.exit(0);
 }
 
@@ -333,10 +332,10 @@ async function loop() {
 	setTimeout(loop, 100);
 }
 
-process.on("SIGHUP", exitListener);
-process.on("SIGINT", exitListener);
-process.on("SIGTERM", exitListener);
-process.on("SIGQUIT", exitListener);
+process.on("SIGHUP", stop);
+process.on("SIGINT", stop);
+process.on("SIGTERM", stop);
+process.on("SIGQUIT", stop);
 
 port.on("message", (args: any[]) => {
 	switch (args.shift()) {
@@ -365,7 +364,7 @@ port.on("message", (args: any[]) => {
 			dispatchEvent(args.shift());
 			break;
 		case "stop":
-			exitListener();
+			stop();
 			break;
 		default:
 			break;
@@ -373,8 +372,8 @@ port.on("message", (args: any[]) => {
 });
 
 port.postMessage(["session_ready", {
-	width: data.width,
-	height: data.height
+	width: width,
+	height: height
 }]);
 
 await loop();

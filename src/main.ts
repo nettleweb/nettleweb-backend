@@ -10,7 +10,7 @@ import AsyncLock from "./AsyncLock.js";
 import * as discord from "discord.js";
 import * as nodemailer from "nodemailer";
 import { Server, Socket } from "socket.io";
-import { Token, getLlama } from "node-llama-cpp";
+import { LlamaContext, LlamaContextSequence, Token, getLlama } from "node-llama-cpp";
 import { ClassicLevel } from "classic-level";
 import { AbstractLevel } from "abstract-level";
 
@@ -52,9 +52,8 @@ function handleRequest(req: http.IncomingMessage, res: http.ServerResponse) {
 		req.on("error", (err) => controller.abort(err));
 		res.on("error", (err) => controller.abort(err));
 		res.on("close", () => controller.abort());
-		delete headers["host"];
 
-		const url = new URL("https://github.com" + rawPath);
+		const url = new URL(rawPath, "https://github.com/");
 		if (url.pathname === "/robots.txt") {
 			res.writeHead(200, "", { "Content-Type": "text/plain" });
 			if (method === "HEAD")
@@ -65,12 +64,17 @@ function handleRequest(req: http.IncomingMessage, res: http.ServerResponse) {
 			return;
 		}
 
+		delete headers["host"];
+		delete headers["referer"];
+		delete headers["user-agent"];
+
 		sendHttpRequest(url, req, method, headers, controller.signal).then((msg) => {
 			const status = msg.statusCode || 200;
 			const headers = msg.headers;
 
 			if (status >= 200 && status < 300) {
 				delete headers["x-frame-options"];
+				delete headers["permissions-policy"];
 				delete headers["content-security-policy"];
 				delete headers["access-control-allow-origin"];
 				delete headers["access-control-allow-methods"];
@@ -256,12 +260,20 @@ async function handleLogin(token: string): Promise<string> {
 }
 
 async function handleLogin2(user: string, pass: string): Promise<string> {
-	if (typeof user !== "string" || (user = user.trim().toLowerCase()).length < 4 || user.length > 20 || !/^[\-a-z0-9]+$/.test(user))
+	if (typeof user !== "string" || (user = user.trim().toLowerCase()).length < 4)
 		throw new Error("Invalid user ID");
 	if (typeof pass !== "string" || pass.length < 8 || pass.length > 30)
 		throw new Error("Invalid password");
 
-	const uid = await optGet(idDB, user);
+	let uid: string | null;
+
+	if (user.indexOf("@", 1) >= 0 && emailRegex.test(user))
+		uid = await optGet(emailDB, user);
+	else if (user.length < 20 && userRegex.test(user))
+		uid = await optGet(idDB, user);
+	else
+		throw new Error("User format error: " + user);
+
 	if (uid == null)
 		throw new Error("User does not exist: " + user);
 
@@ -278,45 +290,155 @@ async function handleLogin2(user: string, pass: string): Promise<string> {
 	return info.secrets;
 }
 
-async function handleRegister(user: string, pass: string): Promise<string> {
-	if (typeof user !== "string" || (user = user.trim().toLowerCase()).length < 4 || user.length > 20 || !/^[\-a-z0-9]+$/.test(user))
+async function handleRegister(user: string, pass: string, email: String): Promise<void> {
+	if (typeof user !== "string" || (user = user.trim().toLowerCase()).length < 4 || user.length > 20 || !userRegex.test(user))
 		throw new Error("Invalid user ID");
 	if (typeof pass !== "string" || pass.length < 8 || pass.length > 30)
 		throw new Error("Invalid password");
-	// if (typeof email !== "string" || email.length < 6 || email.length > 320 || !/(?:[a-z0-9!#$%&'*+/=?^_`{|}~-]+(?:\.[a-z0-9!#$%&'*+/=?^_`{|}~-]+)*|"(?:[\x01-\x08\x0b\x0c\x0e-\x1f\x21\x23-\x5b\x5d-\x7f]|\\[\x01-\x09\x0b\x0c\x0e-\x7f])*")@(?:(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z0-9](?:[a-z0-9-]*[a-z0-9])?|\[(?:(?:(2(5[0-5]|[0-4][0-9])|1[0-9][0-9]|[1-9]?[0-9]))\.){3}(?:(2(5[0-5]|[0-4][0-9])|1[0-9][0-9]|[1-9]?[0-9])|[a-z0-9-]*[a-z0-9]:(?:[\x01-\x08\x0b\x0c\x0e-\x1f\x21-\x5a\x53-\x7f]|\\[\x01-\x09\x0b\x0c\x0e-\x7f])+)\])/.test(email))
-	// 	throw new Error("Invalid email");
+	if (typeof email !== "string" || email.length < 6 || email.length > 320 || !emailRegex.test(email))
+		throw new Error("Invalid email");
 
 	// check for user existance
-	let uid = await optGet(idDB, user);
-	if (uid != null)
+	if ((await optGet(idDB, user)) != null)
 		throw new Error("User already exists: " + user);
+	if ((await optGet(emailDB, email)) != null)
+		throw new Error("Email is already linked to another account: " + email);
 
-	// generate uid
-	uid = Date.now().toString(10);
+	const now = Date.now();
 
-	// generate account access token
-	let secrets: string = "";
-	for (const n of crypto.getRandomValues(new Uint8Array(new ArrayBuffer(1024), 0, 1024)))
-		secrets += n.toString(16).padStart(2, "0");
+	for (let i = 0; i < verifyEmailCodes.length; i++) {
+		const it = verifyEmailCodes[i];
+		if (it.email === email) {
+			// It is safe to return here since expire check clean is an
+			// optional task. It will be revalidated in `handleVerifyEm`
+			return;
+		}
 
-	// write account data to database
-	await idDB.put(user, uid);
-	await secretsDB.put(secrets, uid);
-	await putUserInfo(uid, {
-		id: user,
-		uid: uid,
-		vip: null,
-		name: "",
-		email: "",
-		secrets: secrets,
-		password: pass
+		if ((now - it.date) > 300000) // expired
+			verifyEmailCodes.splice(i, 1);
+	}
+
+	// generate 6 digit verification code
+	let code: string = "";
+	for (const n of crypto.getRandomValues(new Uint8Array(new ArrayBuffer(6), 0, 6)))
+		code += (n % 10).toString(10);
+
+	await transport.sendMail({
+		to: email,
+		from: "WhiteSpider <noreply@whitespider.dev>",
+		date: new Date(now),
+		html: verifyEmailTemplate.replace("$CODE", code),
+		sender: "noreply@whitespider.dev",
+		subject: "WhiteSpider Email Verification Code",
+		priority: "normal",
+		textEncoding: "base64"
 	});
 
-	return secrets;
+	verifyEmailCodes.push({
+		email: email,
+		date: now,
+		code: code,
+		user: user,
+		pass: pass
+	});
 }
 
 async function handleValidate(secrets: string): Promise<boolean> {
 	return typeof secrets === "string" && secrets.length === 2048 && (await optGet(secretsDB, secrets)) != null;
+}
+
+async function handleVerifyEmail(user: string, code: string): Promise<string> {
+	if (typeof user !== "string" || (user = user.trim().toLowerCase()).length < 4 || user.length > 20 || !userRegex.test(user))
+		throw new Error("Invalid user ID");
+	if (typeof code !== "string" || code.length !== 6)
+		throw new Error("Invalid code");
+
+	const now = Date.now();
+
+	for (let i = 0; i < verifyEmailCodes.length; i++) {
+		const it = verifyEmailCodes[i];
+		const date = it.date;
+
+		if ("user" in it && it.user === user) {
+			if ((now - date) > 300000)
+				throw new Error("Session expired. Please refresh this page.");
+			if (it.code !== code)
+				throw new Error("Incorrect code");
+
+			verifyEmailCodes.splice(i, 1);
+			const email = it.email;
+
+			// generate uid
+			const uid = Date.now().toString(10);
+
+			// generate account access token
+			let secrets: string = "";
+			for (const n of crypto.getRandomValues(new Uint8Array(new ArrayBuffer(1024), 0, 1024)))
+				secrets += n.toString(16).padStart(2, "0");
+
+			// write account data to database
+			await idDB.put(user, uid);
+			await emailDB.put(email, uid);
+			await secretsDB.put(secrets, uid);
+			await putUserInfo(uid, {
+				id: user,
+				uid: uid,
+				vip: null,
+				name: "",
+				email: email,
+				secrets: secrets,
+				password: it.pass
+			});
+
+			return secrets;
+		}
+
+
+		if ((now - it.date) > 300000) // expired
+			verifyEmailCodes.splice(i, 1);
+	}
+
+	throw new Error("Invalid request");
+}
+
+async function handleVerifyEmail2(secrets: string, code: string): Promise<void> {
+	if (typeof secrets !== "string" || secrets.length !== 2048)
+		throw new Error("Invalid token");
+	if (typeof code !== "string" || code.length !== 6)
+		throw new Error("Invalid code");
+
+	const uid = await optGet(secretsDB, secrets);
+	if (uid == null)
+		throw new Error("Invalid credentials");
+
+	const now = Date.now();
+
+	for (let i = 0; i < verifyEmailCodes.length; i++) {
+		const it = verifyEmailCodes[i];
+		const date = it.date;
+
+		if ("uid" in it && it.uid === uid) {
+			if ((now - date) > 300000)
+				throw new Error("Session expired. Please refresh this page.");
+			if (it.code !== code)
+				throw new Error("Incorrect code");
+
+			verifyEmailCodes.splice(i, 1);
+			const email = it.email;
+
+			const info = await optUserInfo(uid);
+			if (info == null)
+				throw new Error("Internal database error");
+
+			await emailDB.del(info.email);
+			await emailDB.put(email, uid);
+			(info as any).email = email;
+			await putUserInfo(uid, info);
+			return;
+		}
+	}
+
+	throw new Error("Invalid request");
 }
 
 async function handleUserInfo(uid: string): Promise<any> {
@@ -364,7 +486,7 @@ async function handleUserData(secrets: string): Promise<any> {
 async function handleChangeId(secrets: string, newId: string): Promise<void> {
 	if (typeof secrets !== "string" || secrets.length !== 2048)
 		throw new Error("Invalid token");
-	if (typeof newId !== "string" || (newId = newId.trim().toLowerCase()).length < 4 || newId.length > 20 || !/^[\-a-z0-9]+$/.test(newId))
+	if (typeof newId !== "string" || (newId = newId.trim().toLowerCase()).length < 4 || newId.length > 20 || !userRegex.test(newId))
 		throw new Error("Invalid new ID");
 
 	const uid = await optGet(secretsDB, secrets);
@@ -381,6 +503,71 @@ async function handleChangeId(secrets: string, newId: string): Promise<void> {
 	await idDB.put(newId, uid);
 	(info as any).id = newId;
 	await putUserInfo(uid, info);
+}
+
+async function handleChangeName(secrets: string, name: string): Promise<void> {
+	if (typeof secrets !== "string" || secrets.length !== 2048)
+		throw new Error("Invalid token");
+	if (typeof name !== "string" || (name = name.trim()).length < 2 || name.length > 30)
+		throw new Error("Invalid value");
+
+	const uid = await optGet(secretsDB, secrets);
+	if (uid == null)
+		throw new Error("Invalid credentials");
+
+	const info = await optUserInfo(uid);
+	if (info == null)
+		throw new Error("Internal database error");
+
+	(info as any).name = name;
+	await putUserInfo(uid, info);
+}
+
+async function handleChangeEmail(secrets: string, email: String): Promise<void> {
+	if (typeof secrets !== "string" || secrets.length !== 2048)
+		throw new Error("Invalid token");
+	if (typeof email !== "string" || email.length < 6 || email.length > 320 || !emailRegex.test(email))
+		throw new Error("Invalid email");
+
+	const uid = await optGet(secretsDB, secrets);
+	if (uid == null)
+		throw new Error("Invalid credentials");
+	if ((await optGet(emailDB, email)) != null)
+		throw new Error("Email is already linked to another account: " + email);
+
+	const now = Date.now();
+
+	for (let i = 0; i < verifyEmailCodes.length; i++) {
+		const it = verifyEmailCodes[i];
+		if (it.email === email)
+			return;
+
+		if ((now - it.date) > 300000) // expired
+			verifyEmailCodes.splice(i, 1);
+	}
+
+	// generate 6 digit verification code
+	let code: string = "";
+	for (const n of crypto.getRandomValues(new Uint8Array(new ArrayBuffer(6), 0, 6)))
+		code += (n % 10).toString(10);
+
+	await transport.sendMail({
+		to: email,
+		from: "WhiteSpider <noreply@whitespider.dev>",
+		date: new Date(now),
+		html: verifyEmailTemplate.replace("$CODE", code),
+		sender: "noreply@whitespider.dev",
+		subject: "WhiteSpider Email Verification Code",
+		priority: "normal",
+		textEncoding: "base64"
+	});
+
+	verifyEmailCodes.push({
+		uid: uid,
+		date: now,
+		code: code,
+		email: email
+	});
 }
 
 async function handleChangeAvatar(secrets: string, img: Buffer): Promise<void> {
@@ -733,15 +920,23 @@ async function handleFetch(path: SIOPath, data: any): Promise<any> {
 		case SIOPath.login2:
 			return await handleLogin2(data[0], data[1]);
 		case SIOPath.register:
-			return await handleRegister(data[0], data[1]);
+			return await handleRegister(data[0], data[1], data[2]);
 		case SIOPath.validate:
 			return await handleValidate(data);
+		case SIOPath.verifyemail:
+			return await handleVerifyEmail(data[0], data[1]);
+		case SIOPath.verifyemail2:
+			return await handleVerifyEmail2(data[0], data[1]);
 		case SIOPath.userinfo:
 			return await handleUserInfo(data);
 		case SIOPath.userdata:
 			return await handleUserData(data);
 		case SIOPath.changeid:
 			return await handleChangeId(data[0], data[1]);
+		case SIOPath.changename:
+			return await handleChangeName(data[0], data[1]);
+		case SIOPath.changeemail:
+			return await handleChangeEmail(data[0], data[1]);
 		case SIOPath.changeavatar:
 			return await handleChangeAvatar(data[0], data[1]);
 		case SIOPath.changePassword:
@@ -764,21 +959,25 @@ async function handleFetch(path: SIOPath, data: any): Promise<any> {
 }
 
 async function handleSignal(signal: string) {
-	if (closing) return; closing = true;
-	stderr.write("Received signal: " + signal + "\n");
-	stderr.write("Stopping services...");
+	if (Reflect.get(process, "__closing", void 0) == null) {
+		Reflect.set(process, "__closing", 1, void 0);
+		stderr.write("Received signal: " + signal + "\n");
+		stderr.write("Stopping services...");
 
-	io.disconnectSockets(true);
-	httpServer.closeAllConnections();
+		io.disconnectSockets(true);
+		httpServer.closeAllConnections();
 
-	await idDB.close();
-	await msgDB.close();
-	await emailDB.close();
-	await secretsDB.close();
+		await idDB.close();
+		await msgDB.close();
+		await emailDB.close();
+		await secretsDB.close();
 
-	await client.destroy();
-	await userDB.close();
-	process.exit(0);
+		await client.destroy();
+		await userDB.close();
+		await model.dispose();
+		await llama.dispose();
+		process.exit(0);
+	}
 }
 
 function requestCB(req: http.IncomingMessage, res: http.ServerResponse) {
@@ -806,6 +1005,7 @@ function errorCB(err: Error) {
 ////////////////////////////////////////////////////////////
 // INIT
 ////////////////////////////////////////////////////////////
+
 const { stdin, stdout, stderr } = process;
 stdin.setEncoding("utf-8");
 stdin.setDefaultEncoding("utf-8");
@@ -836,24 +1036,39 @@ fs.mkdirSync("./local/models", { mode: 0o700, recursive: true });
 fs.mkdirSync("./local/sessions", { mode: 0o700, recursive: true });
 
 //////////////////////////////////////////////////
-// Pre-init files
+// Constants
 //////////////////////////////////////////////////
 
-let closing: boolean = false;
+const config = JSON.parse(fs.readFileSync("./local/config.json", "utf-8"));
 
-// const transport = nodemailer.createTransport({
-// 	host: "smtp.gmail.com",
-// 	port: 465,
-// 	secure: true,
-// 	service: "Gmail",
-// 	auth: {
-// 		type: "login",
-// 		user: "noreply7154de0e@gmail.com",
-// 		pass: "zhuk cpqv fmuu yjtu",
-// 	}
-// });
+const transport = nodemailer.createTransport({
+	auth: config.emailAuth,
+	host: "smtp.zoho.eu",
+	port: 465,
+	secure: true,
+	requireTLS: true
+});
+
+const verifyEmailCodes: ({
+	readonly code: string;
+	readonly date: number;
+	readonly user: string;
+	readonly pass: string;
+	readonly email: string;
+} | {
+	readonly uid: string;
+	readonly code: string;
+	readonly date: number;
+	readonly email: string;
+})[] = [];
+
+const userRegex = /^[\-a-z0-9]+$/;
+
+const emailRegex = /(?:[a-z0-9!#$%&'*+/=?^_`{|}~-]+(?:\.[a-z0-9!#$%&'*+/=?^_`{|}~-]+)*|"(?:[\x01-\x08\x0b\x0c\x0e-\x1f\x21\x23-\x5b\x5d-\x7f]|\\[\x01-\x09\x0b\x0c\x0e-\x7f])*")@(?:(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z0-9](?:[a-z0-9-]*[a-z0-9])?|\[(?:(?:(2(5[0-5]|[0-4][0-9])|1[0-9][0-9]|[1-9]?[0-9]))\.){3}(?:(2(5[0-5]|[0-4][0-9])|1[0-9][0-9]|[1-9]?[0-9])|[a-z0-9-]*[a-z0-9]:(?:[\x01-\x08\x0b\x0c\x0e-\x1f\x21-\x5a\x53-\x7f]|\\[\x01-\x09\x0b\x0c\x0e-\x7f])+)\])/;
 
 const defaultAvatar = fs.readFileSync("./res/user.png");
+
+const verifyEmailTemplate = fs.readFileSync("./res/verifyemail.html", "utf-8");
 
 //////////////////////////////////////////////////
 // User Database
@@ -935,9 +1150,6 @@ const model = await llama.loadModel({
 	gpuLayers: 32
 });
 
-const bos = model.tokens.bosString || "<|im_start|>";
-const eos = model.tokens.eosString || "<|im_end|>";
-
 //////////////////////////////////////////////////
 // Discord Bot
 //////////////////////////////////////////////////
@@ -949,7 +1161,7 @@ const client = new discord.Client<true>({
 	waitGuildTimeout: 5000
 });
 
-await client.login(fs.readFileSync("./local/token.txt", "utf-8"));
+await client.login(config.discordToken);
 await new Promise((resolve) => {
 	client.once("ready", resolve);
 });
@@ -1095,7 +1307,7 @@ const io = new Server(httpServer, {
 	cleanupEmptyChildNamespaces: true
 });
 io.on("connection", (socket) => {
-	if (closing) {
+	if (Reflect.get(process, "__closing", void 0) != null) {
 		socket.disconnect(true);
 		return;
 	}
@@ -1173,11 +1385,15 @@ io.on("connection", (socket) => {
 				socket.offAny(callback);
 				thread.removeAllListeners();
 			}
-			if (fs.existsSync(dataDir)) {
+			try {
 				fs.rmSync(dataDir, {
 					force: true,
-					recursive: true
+					recursive: true,
+					maxRetries: 20,
+					retryDelay: 200
 				});
+			} catch (err) {
+				// ignore
 			}
 		});
 		thread.on("exit", () => {
@@ -1185,11 +1401,15 @@ io.on("connection", (socket) => {
 				socket.offAny(callback);
 				thread.removeAllListeners();
 			}
-			if (fs.existsSync(dataDir)) {
+			try {
 				fs.rmSync(dataDir, {
 					force: true,
-					recursive: true
+					recursive: true,
+					maxRetries: 20,
+					retryDelay: 200
 				});
+			} catch (err) {
+				// ignore
 			}
 		});
 	});
@@ -1232,9 +1452,9 @@ io.on("connection", (socket) => {
 			return;
 		}
 
-		try {
-			let prompt: string = "";
+		let prompt: string = "";
 
+		try {
 			for (const e of messages) {
 				if (typeof e !== "object")
 					throw new Error("Message entry must be an object.");
@@ -1245,36 +1465,46 @@ io.on("connection", (socket) => {
 
 				switch (role) {
 					case "u":
-						prompt += bos + "user\n" + text + eos + "\n";
+						prompt += "<|im_start|>user\n" + text + "<|im_end|>\n";
 						break;
 					case "a":
-						prompt += bos + "assistant\n" + text + eos + "\n";
+						prompt += "<|im_start|>assistant\n" + text + "<|im_end|>\n";
 						break;
 					default:
 						throw new Error("Invalid message role: " + role);
 				}
 			}
 
-			{
-				const length = prompt.length;
-				if (length === 0)
-					throw new Error("Message must not be empty.");
+			const length = prompt.length;
+			if (length === 0)
+				throw new Error("Message must not be empty.");
 
-				if (length > 65536) {
-					const i = prompt.indexOf(eos + "\n", length - 65536);
-					prompt = i >= 0 ? prompt.slice(i + 11, length) : "";
-				}
-
-				prompt += bos + "assistant\n";
+			if (length > 65536) {
+				const i = prompt.indexOf("<|im_end|>\n", length - 65536);
+				prompt = i >= 0 ? prompt.slice(i + 11, length) : "";
 			}
 
-			const controller = new AbortController();
-			const signal = controller.signal;
-			endSession = () => controller.abort();
-			await gpuLock; gpuLock.lock();
-			signal.throwIfAborted();
+			prompt += "<|im_start|>assistant\n";
+		} catch (err) {
+			// This should never happen if the client sends the request correctly
+			console.error("GPT message parse error: ", err);
+			socket.disconnect(true);
+			return;
+		}
 
-			const context = await model.createContext({
+		const controller = new AbortController();
+		const signal = controller.signal;
+		endSession = () => controller.abort();
+
+		await gpuLock; gpuLock.lock();
+		if (signal.aborted)
+			return;
+
+		let context: LlamaContext | undefined;
+		let sequence: LlamaContextSequence | undefined;
+
+		try {
+			context = await model.createContext({
 				seed: 0,
 				threads: 4,
 				sequences: 1,
@@ -1282,12 +1512,13 @@ io.on("connection", (socket) => {
 				contextSize: 2048,
 				createSignal: signal
 			});
-			const sequence = context.getSequence({
+			sequence = context.getSequence({
 				contextShift: {
 					size: 8192,
 					strategy: "eraseBeginning"
 				}
 			});
+
 			const tokens: Token[] = [];
 
 			for await (const token of sequence.evaluate(model.tokenize(prompt, true), {
@@ -1299,19 +1530,25 @@ io.on("connection", (socket) => {
 			})) {
 				signal.throwIfAborted();
 				tokens.push(token);
-				socket.emit("gptres", model.detokenize(tokens));
+				socket.emit("gptres", model.detokenize(tokens, true));
 			}
-
-			sequence.dispose();
-			await context.dispose();
-			socket.emit("gptend");
 		} catch (err) {
 			console.error(err);
 			socket.emit("gpterr", String(err));
 		}
 
+		try {
+			if (sequence != null)
+				sequence.dispose();
+			if (context != null)
+				await context.dispose();
+		} catch (err) {
+			// ignore
+		}
+
 		gpuLock.unlock();
 		endSession = null;
+		socket.emit("gptend");
 	});
 });
 

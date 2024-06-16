@@ -46,9 +46,13 @@ declare global {
 		login2 = 10,
 		register = 11,
 		validate = 16,
+		verifyemail = 17,
+		verifyemail2 = 18,
 		userinfo = 1,
 		userdata = 2,
 		changeid = 3,
+		changename = 20,
+		changeemail = 19,
 		changeavatar = 4,
 		changePassword = 9,
 
