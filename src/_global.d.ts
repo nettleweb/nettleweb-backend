@@ -48,6 +48,7 @@ declare global {
 		validate = 16,
 		verifyemail = 17,
 		verifyemail2 = 18,
+		resetpassword = 21,
 		userinfo = 1,
 		userdata = 2,
 		changeid = 3,

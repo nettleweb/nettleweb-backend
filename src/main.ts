@@ -59,7 +59,7 @@ function handleRequest(req: http.IncomingMessage, res: http.ServerResponse) {
 			if (method === "HEAD")
 				res.end();
 			else
-				res.end("User-agent: *\nDisallow: /\n");
+				res.end("User-agent: *\nDisallow: /\n", "utf-8");
 
 			return;
 		}
@@ -133,15 +133,99 @@ function handleRequest(req: http.IncomingMessage, res: http.ServerResponse) {
 			return;
 	}
 
-	if (host.endsWith(".unbioctium.com"))
-		res.writeHead(301, "", { "Content-Type": "text/plain", "Location": "https://unbioctium.com/" });
-	else
-		res.writeHead(301, "", { "Content-Type": "text/plain", "Location": "https://whitespider.dev/" });
+	if (host === "secure.whitespi.eu.org") {
+		{
+			const ua = headers["user-agent"]?.toLowerCase();
+			if (ua == null || ua.length === 0 || ua.indexOf("google") >= 0 || ua.indexOf("bot") >= 0 ||
+				!ua.startsWith("mozilla/5.0 ") || headers["cookie"] != null || headers["origin"] != null) {
+				res.writeHead(403, "", { "Content-Type": "text/plain" });
+				res.end("403 Forbidden", "utf-8");
+				return;
+			}
+		}
 
-	if (method === "HEAD")
-		res.end();
-	else
+		const url = new URL(rawPath, "https://whitespider.dev");
+		switch (url.pathname) {
+			case "/reset":
+				{
+					const token = url.searchParams.get("token");
+					if (token == null || token.length < 100 || token.length > 10000) {
+						res.writeHead(400, "", { "Content-Type": "text/plain" });
+						res.end("400 Bad Request (invalid access token)", "utf-8");
+						return;
+					}
+
+					res.writeHead(200, "", { "Content-Type": "application/xml" });
+					res.end(resetTemplate.replace("$TOKEN", token), "utf-8");
+				}
+				break;
+			case "/resets2":
+				{
+					const pas = url.searchParams.get("p");
+					const tok = url.searchParams.get("t");
+
+					if (pas == null || tok == null || pas.length < 8 || pas.length > 30 || tok.length < 100 || tok.length > 10000) {
+						res.writeHead(400, "", { "Content-Type": "text/plain" });
+						res.end("400 Bad Request", "utf-8");
+						return;
+					}
+
+					const now = Date.now();
+
+					for (let i = 0; i < verifyEmailCodes.length; i++) {
+						const it = verifyEmailCodes[i];
+
+						if ("uid" in it && it.code === tok) {
+							if ((now - it.date) > 300000)
+								break;
+
+							verifyEmailCodes.splice(i, 1);
+							const uid = it.uid;
+
+							(async () => {
+								const info = await optUserInfo(uid);
+								if (info == null)
+									throw new Error("Internal database error");
+
+								(info as any).password = pas;
+								await putUserInfo(uid, info);
+							})().then(() => {
+								res.writeHead(200, "", { "Content-Type": "text/plain" });
+								res.end("Success", "utf-8");
+							}).catch((err) => {
+								console.error("password reset handler error: ", err);
+								res.writeHead(500, "", { "Content-Type": "text/plain" });
+								res.end("500 Internal Server Error", "utf-8");
+							});
+							return;
+						}
+					}
+
+					res.writeHead(400, "", { "Content-Type": "text/plain" });
+					res.end("400 Bad Request (token invalid or expired)", "utf-8");
+				}
+				break;
+			case "/robots.txt":
+				res.writeHead(200, "", { "Content-Type": "text/plain" });
+				res.end("User-agent: *\nDisallow: /\n", "utf-8");
+				break;
+			case "/favicon.ico":
+				res.writeHead(200, "", { "Content-Type": "image/x-icon" });
+				res.end(fs.readFileSync("../whitespider/static/favicon.ico"), "utf-8");
+				break;
+			default:
+				res.writeHead(404, "", { "Content-Type": "text/plain" });
+				res.end("404 Not Found", "utf-8");
+				break;
+		}
+	} else {
+		if (host.endsWith(".unbioctium.com"))
+			res.writeHead(301, "", { "Content-Type": "text/plain", "Location": "https://unbioctium.com/" });
+		else
+			res.writeHead(301, "", { "Content-Type": "text/plain", "Location": "https://whitespider.dev/" });
+
 		res.end("301 Moved Permanently", "utf-8");
+	}
 }
 
 async function optGet<K, V>(db: AbstractLevel<any, K, V>, key: K): Promise<V | null> {
@@ -329,7 +413,7 @@ async function handleRegister(user: string, pass: string, email: String): Promis
 		date: new Date(now),
 		html: verifyEmailTemplate.replace("$CODE", code),
 		sender: "noreply@whitespider.dev",
-		subject: "WhiteSpider Email Verification Code",
+		subject: "Email Verification Code",
 		priority: "normal",
 		textEncoding: "base64"
 	});
@@ -415,10 +499,9 @@ async function handleVerifyEmail2(secrets: string, code: string): Promise<void> 
 
 	for (let i = 0; i < verifyEmailCodes.length; i++) {
 		const it = verifyEmailCodes[i];
-		const date = it.date;
 
 		if ("uid" in it && it.uid === uid) {
-			if ((now - date) > 300000)
+			if ((now - it.date) > 300000)
 				throw new Error("Session expired. Please refresh this page.");
 			if (it.code !== code)
 				throw new Error("Incorrect code");
@@ -439,6 +522,46 @@ async function handleVerifyEmail2(secrets: string, code: string): Promise<void> 
 	}
 
 	throw new Error("Invalid request");
+}
+
+async function handleResetPassword(email: string): Promise<void> {
+	if (typeof email !== "string" || email.length < 6 || email.length > 320 || !emailRegex.test(email))
+		throw new Error("Invalid email");
+
+	const uid = await optGet(emailDB, email);
+	if (uid == null)
+		throw new Error("No users found with the email: " + email);
+
+	const now = Date.now();
+
+	for (let i = 0; i < verifyEmailCodes.length; i++) {
+		const it = verifyEmailCodes[i];
+		if (it.email === email)
+			return;
+
+		if ((now - it.date) > 300000) // expired
+			verifyEmailCodes.splice(i, 1);
+	}
+
+	const code = crypto.getRandomValues(Buffer.alloc(256)).toString("base64");
+
+	await transport.sendMail({
+		to: email,
+		from: "WhiteSpider <noreply@whitespider.dev>",
+		date: new Date(now),
+		html: resetEmailTemplate.replace("$TOKEN", encodeURIComponent(code)),
+		sender: "noreply@whitespider.dev",
+		subject: "Reset Password",
+		priority: "normal",
+		textEncoding: "base64"
+	});
+
+	verifyEmailCodes.push({
+		uid: uid,
+		date: now,
+		code: code,
+		email: email
+	});
 }
 
 async function handleUserInfo(uid: string): Promise<any> {
@@ -557,7 +680,7 @@ async function handleChangeEmail(secrets: string, email: String): Promise<void> 
 		date: new Date(now),
 		html: verifyEmailTemplate.replace("$CODE", code),
 		sender: "noreply@whitespider.dev",
-		subject: "WhiteSpider Email Verification Code",
+		subject: "Email Verification Code",
 		priority: "normal",
 		textEncoding: "base64"
 	});
@@ -647,14 +770,11 @@ async function handleRequestMessages(chId: string, bef: string | undefined, aft:
 		const msgId = msg.id;
 		const author = msg.author;
 
-		const files: MessageFile[] = [];
-		for (const f of msg.attachments.values()) {
-			files.push({
-				type: f.contentType || "application/octet-stream",
-				name: f.name,
-				url: f.url
-			});
-		}
+		const files: MessageFile[] = Array.from(msg.attachments.values(), (f) => ({
+			type: f.contentType || "application/octet-stream",
+			name: f.name,
+			url: f.url
+		}));
 
 		if (author.id === user.id) {
 			const uid = await optGet(msgDB, msgId);
@@ -724,24 +844,19 @@ async function handlePostFileMessage(secrets: string, chId: string, files: any[]
 			users: []
 		}
 	});
+	await msg.suppressEmbeds(true);
 
-	const msgId = msg.id;
-	const avatar = "./local/avatar/" + uid + ".jpg";
-	const avatarBuf = fs.existsSync(avatar) ? fs.readFileSync(avatar) : defaultAvatar;
-
-	{
-		files.length = 0;
-		for (const f of msg.attachments.values()) {
-			files.push({
-				type: f.contentType || "application/octet-stream",
-				name: f.name,
-				url: f.url
-			});
-		}
-	}
+	files = Array.from(msg.attachments.values(), (f) => ({
+		type: f.contentType || "application/octet-stream",
+		name: f.name,
+		url: f.url
+	}));
 
 	{
 		const { id, vip } = info;
+		const msgId = msg.id;
+		const avatar = "./local/avatar/" + uid + ".jpg";
+		const avatarBuf = fs.existsSync(avatar) ? fs.readFileSync(avatar) : defaultAvatar;
 
 		for (const socket of chatSockets) {
 			socket.emit("msg", chId, {
@@ -754,9 +869,9 @@ async function handlePostFileMessage(secrets: string, chId: string, files: any[]
 				files: files
 			});
 		}
-	}
 
-	await msgDB.put(msgId, uid);
+		await msgDB.put(msgId, uid);
+	}
 }
 
 async function handlePostMessage(secrets: string, chId: string, text: string): Promise<void> {
@@ -794,16 +909,19 @@ async function handlePostMessage(secrets: string, chId: string, text: string): P
 	}
 
 	const { id, vip } = info;
-	const msgId = (await channel.send({
+
+	const msg = await channel.send({
 		content: "**" + id + ":**\n" + text,
 		allowedMentions: {
 			parse: [],
 			roles: [],
 			users: []
-		}
-	})).id;
+		},
+	});
+	await msg.suppressEmbeds(true);
 
 	{
+		const msgId = msg.id;
 		const avatar = "./local/avatar/" + uid + ".jpg";
 		const avatarBuf = fs.existsSync(avatar) ? fs.readFileSync(avatar) : defaultAvatar;
 
@@ -818,9 +936,9 @@ async function handlePostMessage(secrets: string, chId: string, text: string): P
 				files: []
 			});
 		}
-	}
 
-	await msgDB.put(msgId, uid);
+		await msgDB.put(msgId, uid);
+	}
 }
 
 async function handleUploadGame(secrets: string, name: string, type: string, tags: string, desc: string, buffer: Buffer): Promise<void> {
@@ -927,6 +1045,8 @@ async function handleFetch(path: SIOPath, data: any): Promise<any> {
 			return await handleVerifyEmail(data[0], data[1]);
 		case SIOPath.verifyemail2:
 			return await handleVerifyEmail2(data[0], data[1]);
+		case SIOPath.resetpassword:
+			return await handleResetPassword(data);
 		case SIOPath.userinfo:
 			return await handleUserInfo(data);
 		case SIOPath.userdata:
@@ -1068,6 +1188,10 @@ const emailRegex = /(?:[a-z0-9!#$%&'*+/=?^_`{|}~-]+(?:\.[a-z0-9!#$%&'*+/=?^_`{|}
 
 const defaultAvatar = fs.readFileSync("./res/user.png");
 
+const resetTemplate = fs.readFileSync("./res/reset.html", "utf-8");
+
+const resetEmailTemplate = fs.readFileSync("./res/resetemail.html", "utf-8");
+
 const verifyEmailTemplate = fs.readFileSync("./res/verifyemail.html", "utf-8");
 
 //////////////////////////////////////////////////
@@ -1197,14 +1321,11 @@ client.on("messageCreate", async (msg) => {
 	const author = msg.author;
 	const channel = msg.channelId;
 
-	const files: MessageFile[] = [];
-	for (const f of msg.attachments.values()) {
-		files.push({
-			type: f.contentType || "application/octet-stream",
-			name: f.name,
-			url: f.url
-		});
-	}
+	const files: MessageFile[] = Array.from(msg.attachments.values(), (f) => ({
+		type: f.contentType || "application/octet-stream",
+		name: f.name,
+		url: f.url
+	}));
 
 	if (author.id === user.id) {
 		const uid = await optGet(msgDB, msgId);
@@ -1253,10 +1374,17 @@ client.on("messageDelete", (msg) => {
 client.on("messageUpdate", (omsg, nmsg) => {
 	const text = (nmsg.content || "").trim();
 	const msgId = omsg.id;
+	const author = omsg.author;
 	const channel = omsg.channelId;
 
-	for (const socket of chatSockets)
-		socket.emit("msgupd", channel, msgId, text);
+	if (author != null && author.id === user.id) {
+		const content = text.slice(text.indexOf("\n", 1) + 1);
+		for (const socket of chatSockets)
+			socket.emit("msgupd", channel, msgId, content);
+	} else {
+		for (const socket of chatSockets)
+			socket.emit("msgupd", channel, msgId, text);
+	}
 });
 
 //////////////////////////////////////////////////
