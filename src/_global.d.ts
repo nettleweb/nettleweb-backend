@@ -58,15 +58,21 @@ declare global {
 		changePassword = 9,
 
 		// chat operations
-		discorduserinfo = 6,
-		requestmessages = 7,
-		postFileMessage = 12,
+		getdmchat = 27,
+		addfriend = 24,
+		getfriends = 26,
+		getmessages = 28,
 		postmessage = 8,
+		postmessage2 = 25,
+		postFileMessage = 12,
+		requestchannels = 22,
+		requestmessages = 7,
 
 		// misc operations
 		count = 14,
 		getCount = 15,
-		uploadGame = 13
+		uploadGame = 13,
+		editGameInfo = 23
 	}
 }
 export { };

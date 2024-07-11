@@ -40,18 +40,26 @@ function handleRequest(req, res) {
         return;
     }
     if (host === "gh.whitespider.dev") {
+        const url = new URL(rawPath, "https://github.com/");
+        switch (url.pathname) {
+            case "/robots.txt":
+                res.writeHead(200, "", { "Content-Type": "text/plain" });
+                res.end("User-agent: *\nDisallow: \n\n", "utf-8");
+                return;
+            case "/favicon.ico":
+                res.writeHead(200, "", { "Content-Type": "image/x-icon" });
+                res.end(favicon, "utf-8");
+                return;
+            default:
+                break;
+        }
         const controller = new AbortController();
         req.on("error", (err) => controller.abort(err));
         res.on("error", (err) => controller.abort(err));
         res.on("close", () => controller.abort());
-        const url = new URL(rawPath, "https://github.com/");
-        if (url.pathname === "/robots.txt") {
-            res.writeHead(200, "", { "Content-Type": "text/plain" });
-            if (method === "HEAD")
-                res.end();
-            else
-                res.end("User-agent: *\nDisallow: /\n", "utf-8");
-            return;
+        for (const k of Object.keys(headers)) {
+            if (k.startsWith("sec-"))
+                delete headers[k];
         }
         delete headers["host"];
         delete headers["referer"];
@@ -114,7 +122,7 @@ function handleRequest(req, res) {
             res.end("405 Method Not Allowed", "utf-8");
             return;
     }
-    if (host === "secure.whitespi.eu.org") {
+    if (host === "secure.nettleweb.com") {
         {
             const ua = headers["user-agent"]?.toLowerCase();
             if (ua == null || ua.length === 0 || ua.indexOf("google") >= 0 || ua.indexOf("bot") >= 0 ||
@@ -124,7 +132,7 @@ function handleRequest(req, res) {
                 return;
             }
         }
-        const url = new URL(rawPath, "https://whitespider.dev");
+        const url = new URL(rawPath, "https://nettleweb.com/");
         switch (url.pathname) {
             case "/reset":
                 {
@@ -182,7 +190,7 @@ function handleRequest(req, res) {
                 break;
             case "/favicon.ico":
                 res.writeHead(200, "", { "Content-Type": "image/x-icon" });
-                res.end(fs.readFileSync("../whitespider/static/favicon.ico"), "utf-8");
+                res.end(favicon, "utf-8");
                 break;
             default:
                 res.writeHead(404, "", { "Content-Type": "text/plain" });
@@ -194,7 +202,7 @@ function handleRequest(req, res) {
         if (host.endsWith(".unbioctium.com"))
             res.writeHead(301, "", { "Content-Type": "text/plain", "Location": "https://unbioctium.com/" });
         else
-            res.writeHead(301, "", { "Content-Type": "text/plain", "Location": "https://whitespider.dev/" });
+            res.writeHead(301, "", { "Content-Type": "text/plain", "Location": "https://nettleweb.com/" });
         res.end("301 Moved Permanently", "utf-8");
     }
 }
@@ -342,13 +350,15 @@ async function handleRegister(user, pass, email) {
     const now = Date.now();
     for (let i = 0; i < verifyEmailCodes.length; i++) {
         const it = verifyEmailCodes[i];
+        if ((now - it.date) > 300000) { // expired
+            verifyEmailCodes.splice(i, 1);
+            continue;
+        }
         if (it.email === email) {
             // It is safe to return here since expire check clean is an
             // optional task. It will be revalidated in `handleVerifyEm`
             return;
         }
-        if ((now - it.date) > 300000) // expired
-            verifyEmailCodes.splice(i, 1);
     }
     // generate 6 digit verification code
     let code = "";
@@ -356,10 +366,10 @@ async function handleRegister(user, pass, email) {
         code += (n % 10).toString(10);
     await transport.sendMail({
         to: email,
-        from: "WhiteSpider <noreply@whitespider.dev>",
+        from: "NettleWeb <noreply@nettleweb.com>",
         date: new Date(now),
         html: verifyEmailTemplate.replace("$CODE", code),
-        sender: "noreply@whitespider.dev",
+        sender: "noreply@nettleweb.com",
         subject: "Email Verification Code",
         priority: "normal",
         textEncoding: "base64"
@@ -464,10 +474,10 @@ async function handleResetPassword(email) {
     const code = crypto.getRandomValues(Buffer.alloc(256)).toString("base64");
     await transport.sendMail({
         to: email,
-        from: "WhiteSpider <noreply@whitespider.dev>",
+        from: "NettleWeb <noreply@nettleweb.com>",
         date: new Date(now),
         html: resetEmailTemplate.replace("$TOKEN", encodeURIComponent(code)),
-        sender: "noreply@whitespider.dev",
+        sender: "noreply@nettleweb.com",
         subject: "Reset Password",
         priority: "normal",
         textEncoding: "base64"
@@ -568,10 +578,10 @@ async function handleChangeEmail(secrets, email) {
         code += (n % 10).toString(10);
     await transport.sendMail({
         to: email,
-        from: "WhiteSpider <noreply@whitespider.dev>",
+        from: "NettleWeb <noreply@nettleweb.com>",
         date: new Date(now),
         html: verifyEmailTemplate.replace("$CODE", code),
-        sender: "noreply@whitespider.dev",
+        sender: "noreply@nettleweb.com",
         subject: "Email Verification Code",
         priority: "normal",
         textEncoding: "base64"
@@ -616,6 +626,9 @@ async function handleChangePassword(secrets, curPass, newPass) {
         info.password = newPass;
     }
     await putUserInfo(uid, info);
+}
+function handleRequestChannels() {
+    return config.channels;
 }
 async function handleRequestMessages(chId, bef, aft) {
     if (typeof chId !== "string" || chId.length === 0)
@@ -793,6 +806,57 @@ async function handlePostMessage(secrets, chId, text) {
         await msgDB.put(msgId, uid);
     }
 }
+function handleCount(id) {
+    if (typeof id !== "number" || !Number.isSafeInteger(id) || id < 1640995200000 || id > Date.now())
+        throw new Error("Invalid entry ID");
+    const data = JSON.parse(fs.readFileSync("./local/count.txt", "utf-8"));
+    id = id.toString(36);
+    data[id] = (data[id] || 0) + 1;
+    fs.writeFileSync("./local/count.txt", JSON.stringify(data, void 0, "\t"), {
+        mode: 0o600,
+        flush: true,
+        encoding: "utf-8"
+    });
+}
+function handleGetCount() {
+    return JSON.parse(fs.readFileSync("./local/count.txt", "utf-8"));
+}
+async function handleEditInfo(secrets, id, name, tags, desc) {
+    if (typeof secrets !== "string" || secrets.length !== 2048)
+        throw new Error("Invalid token");
+    if (typeof id !== "number" || !Number.isSafeInteger(id) || id < 0)
+        throw new Error("Invalid game id");
+    if (typeof name !== "string" || (name = name.trim()).length < 1 || name.length > 256)
+        throw new Error("Invalid game name");
+    if (typeof tags !== "string" || (tags = tags.toLowerCase().trim()).length > 300)
+        throw new Error("Invalid game labels");
+    if (typeof desc !== "string" || (desc = desc.trim()).length > 5000)
+        throw new Error("Invalid game description");
+    const uid = await optGet(secretsDB, secrets);
+    if (uid == null)
+        throw new Error("Invalid credentials");
+    let game;
+    for (const it of gameList) {
+        if (it.date === id) {
+            game = it;
+            break;
+        }
+    }
+    if (game == null)
+        throw new Error("Game does not exist: " + id);
+    game.name = name;
+    game.tags = tags;
+    game.desc = desc;
+    {
+        const list = JSON.parse(fs.readFileSync("./local/games/index.json", "utf-8"));
+        list.unshift(game);
+        fs.writeFileSync("./local/games/index.json", JSON.stringify(list, void 0, "\t"), {
+            mode: 0o600,
+            flush: true,
+            encoding: "utf-8"
+        });
+    }
+}
 async function handleUploadGame(secrets, name, type, tags, desc, buffer) {
     if (typeof secrets !== "string" || secrets.length !== 2048)
         throw new Error("Invalid token");
@@ -857,21 +921,6 @@ async function handleUploadGame(secrets, name, type, tags, desc, buffer) {
         });
     }
 }
-function handleGetCount() {
-    return JSON.parse(fs.readFileSync("./local/count.txt", "utf-8"));
-}
-function handleCount(id) {
-    if (typeof id !== "number" || !Number.isSafeInteger(id) || id < 1640995200000 || id > Date.now())
-        throw new Error("Invalid entry ID");
-    const data = JSON.parse(fs.readFileSync("./local/count.txt", "utf-8"));
-    id = id.toString(36);
-    data[id] = (data[id] || 0) + 1;
-    fs.writeFileSync("./local/count.txt", JSON.stringify(data, void 0, "\t"), {
-        mode: 0o600,
-        flush: true,
-        encoding: "utf-8"
-    });
-}
 async function handleFetch(path, data) {
     switch (path) {
         case 0 /* SIOPath.login */:
@@ -902,18 +951,22 @@ async function handleFetch(path, data) {
             return await handleChangeAvatar(data[0], data[1]);
         case 9 /* SIOPath.changePassword */:
             return await handleChangePassword(data[0], data[1], data[2]);
+        case 22 /* SIOPath.requestchannels */:
+            return handleRequestChannels();
         case 7 /* SIOPath.requestmessages */:
             return await handleRequestMessages(data[0], data[1], data[2]);
         case 12 /* SIOPath.postFileMessage */:
             return await handlePostFileMessage(data[0], data[1], data[2]);
         case 8 /* SIOPath.postmessage */:
             return await handlePostMessage(data[0], data[1], data[2]);
-        case 13 /* SIOPath.uploadGame */:
-            return await handleUploadGame(data[0], data[1], data[2], data[3], data[4], data[5]);
-        case 15 /* SIOPath.getCount */:
-            return handleGetCount();
         case 14 /* SIOPath.count */:
             return handleCount(data);
+        case 15 /* SIOPath.getCount */:
+            return handleGetCount();
+        case 13 /* SIOPath.uploadGame */:
+            return await handleUploadGame(data[0], data[1], data[2], data[3], data[4], data[5]);
+        case 23 /* SIOPath.editGameInfo */:
+            return await handleEditInfo(data[0], data[1], data[2], data[3], data[4]);
         default:
             throw new Error("Invalid path: " + path);
     }
@@ -986,6 +1039,7 @@ fs.mkdirSync("./local/sessions", { mode: 0o700, recursive: true });
 // Constants
 //////////////////////////////////////////////////
 const config = JSON.parse(fs.readFileSync("./local/config.json", "utf-8"));
+const gameList = JSON.parse(fs.readFileSync("./local/list_static.json", "utf-8"));
 const transport = nodemailer.createTransport({
     auth: config.emailAuth,
     host: "smtp.zoho.eu",
@@ -994,6 +1048,7 @@ const transport = nodemailer.createTransport({
     requireTLS: true
 });
 const verifyEmailCodes = [];
+const favicon = fs.readFileSync("./res/favicon.ico");
 const userRegex = /^[\-a-z0-9]+$/;
 const emailRegex = /(?:[a-z0-9!#$%&'*+/=?^_`{|}~-]+(?:\.[a-z0-9!#$%&'*+/=?^_`{|}~-]+)*|"(?:[\x01-\x08\x0b\x0c\x0e-\x1f\x21\x23-\x5b\x5d-\x7f]|\\[\x01-\x09\x0b\x0c\x0e-\x7f])*")@(?:(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z0-9](?:[a-z0-9-]*[a-z0-9])?|\[(?:(?:(2(5[0-5]|[0-4][0-9])|1[0-9][0-9]|[1-9]?[0-9]))\.){3}(?:(2(5[0-5]|[0-4][0-9])|1[0-9][0-9]|[1-9]?[0-9])|[a-z0-9-]*[a-z0-9]:(?:[\x01-\x08\x0b\x0c\x0e-\x1f\x21-\x5a\x53-\x7f]|\\[\x01-\x09\x0b\x0c\x0e-\x7f])+)\])/;
 const defaultAvatar = fs.readFileSync("./res/user.png");
@@ -1011,12 +1066,17 @@ const userDB = new ClassicLevel("./local/users/", {
 });
 await userDB.open({
     cacheSize: 8388608,
-    maxFileSize: 1048576,
+    maxFileSize: 4194304,
     maxOpenFiles: 500,
     multithreading: false,
-    writeBufferSize: 2097152
+    writeBufferSize: 6291456
 });
 const idDB = userDB.sublevel("!_id_!", {
+    separator: "\n",
+    keyEncoding: "utf8",
+    valueEncoding: "utf8"
+});
+const dmDB = userDB.sublevel("!_dm_!", {
     separator: "\n",
     keyEncoding: "utf8",
     valueEncoding: "utf8"
@@ -1038,6 +1098,11 @@ const secretsDB = userDB.sublevel("!_sc_!", {
 });
 await idDB.open({
     passive: false,
+    errorIfExists: false,
+    createIfMissing: true
+});
+await dmDB.open({
+    passive: true,
     errorIfExists: false,
     createIfMissing: true
 });
@@ -1063,6 +1128,7 @@ const gpuLock = new AsyncLock();
 const llama = await getLlama({
     gpu: "cuda",
     build: "auto",
+    progressLogs: true,
     usePrebuiltBinaries: false,
     existingPrebuiltBinaryMustMatchBuildOptions: true
 });
@@ -1070,7 +1136,8 @@ const model = await llama.loadModel({
     useMmap: false,
     useMlock: false,
     modelPath: "./local/models/Nous-Hermes-2-Mistral-7B-DPO.Q4_0.gguf",
-    gpuLayers: 32
+    gpuLayers: 32,
+    checkTensors: true
 });
 //////////////////////////////////////////////////
 // Discord Bot
@@ -1201,10 +1268,12 @@ httpServer.on("error", errorCB);
 const io = new Server(httpServer, {
     path: "/_api_/",
     cors: {
-        origin: true,
+        origin: "*",
         maxAge: 7200,
         methods: ["GET", "HEAD"],
-        credentials: false
+        credentials: false,
+        preflightContinue: true,
+        optionsSuccessStatus: 200
     },
     pingTimeout: 10000,
     pingInterval: 15000,
@@ -1437,6 +1506,11 @@ io.on("connection", (socket) => {
         endSession = null;
         socket.emit("gptend");
     });
+    {
+        const msg = config.announce;
+        if (msg != null)
+            socket.emit("an", msg);
+    }
 });
 process.on("SIGHUP", handleSignal);
 process.on("SIGINT", handleSignal);

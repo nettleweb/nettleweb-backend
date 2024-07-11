@@ -27,13 +27,13 @@
 		"@types/nodemailer": "^6.4.15",
 		"classic-level": "^1.4.1",
 		"discord.js": "^14.15.3",
-		"node-llama-cpp": "^3.0.0-beta.27",
-		"nodemailer": "^6.9.13",
-		"puppeteer": "^22.11.0",
+		"node-llama-cpp": "^3.0.0-beta.37",
+		"nodemailer": "^6.9.14",
+		"puppeteer": "^22.12.1",
 		"socket.io": "^4.7.5"
 	},
 	"devDependencies": {
-		"typescript": "^5.4.5"
+		"typescript": "^5.5.3"
 	},
 	"scripts": {
 		"build": "./scripts/build.sh",
