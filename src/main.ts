@@ -746,8 +746,137 @@ async function handleChangePassword(secrets: string, curPass: string, newPass: s
 	await putUserInfo(uid, info);
 }
 
-function handleRequestChannels(): any {
-	return config.channels;
+async function handlePostMessage(secrets: string, chId: string, text: string): Promise<void> {
+	if (typeof secrets !== "string" || secrets.length !== 2048)
+		throw new Error("Invalid token");
+	if (typeof chId !== "string" || chId.length === 0)
+		throw new Error("Invalid channel ID");
+	if (typeof text !== "string" || ((text = text.trim())).length === 0)
+		throw new Error("Invalid message");
+
+	const uid = await optGet(secretsDB, secrets);
+	if (uid == null)
+		throw new Error("Invalid credentials");
+
+	const info = await optUserInfo(uid);
+	if (info == null)
+		throw new Error("Internal database error");
+
+	const channel = await client.channels.fetch(chId, {
+		cache: true,
+		force: true,
+		allowUnknownGuild: false
+	});
+
+	if (channel == null)
+		throw new Error("Failed to resolve channel: " + chId);
+
+	switch (channel.type) {
+		case discord.ChannelType.GuildText:
+		case discord.ChannelType.PublicThread:
+		case discord.ChannelType.PrivateThread:
+			break;
+		default:
+			throw new Error("Unsupported channel type: " + channel.type);
+	}
+
+	const { id, vip } = info;
+
+	const msg = await channel.send({
+		content: "**" + id + ":**\n" + text,
+		allowedMentions: {
+			parse: [],
+			roles: [],
+			users: []
+		},
+	});
+	await msg.suppressEmbeds(true);
+
+	{
+		const msgId = msg.id;
+		const avatar = "./local/avatar/" + uid + ".jpg";
+		const avatarBuf = fs.existsSync(avatar) ? fs.readFileSync(avatar) : defaultAvatar;
+
+		for (const socket of chatSockets) {
+			socket.emit("msg", chId, {
+				id: msgId,
+				msg: text,
+				uid: uid,
+				vip: vip,
+				user: id,
+				icon: avatarBuf,
+				files: []
+			});
+		}
+
+		await msgDB.put(msgId, uid);
+	}
+}
+
+async function handlePostFileMessage(secrets: string, chId: string, files: any[]): Promise<void> {
+	if (typeof secrets !== "string" || secrets.length !== 2048)
+		throw new Error("Invalid token");
+	if (typeof chId !== "string" || chId.length === 0)
+		throw new Error("Invalid channel ID");
+	if (!Array.isArray(files) || files.length < 1 || files.length > 10)
+		throw new Error("Invalid attachment data");
+
+	const uid = await optGet(secretsDB, secrets);
+	if (uid == null)
+		throw new Error("Invalid credentials");
+
+	const info = await optUserInfo(uid);
+	if (info == null)
+		throw new Error("Internal database error");
+
+	const channel = await client.channels.fetch(chId, {
+		cache: true,
+		force: true,
+		allowUnknownGuild: false
+	});
+
+	if (channel == null)
+		throw new Error("Failed to resolve channel: " + chId);
+	if (channel.type !== discord.ChannelType.GuildText || !channel.nsfw)
+		throw new Error("Invalid channel for posting files.");
+
+	const msg = await channel.send({
+		files: files,
+		content: "",
+		allowedMentions: {
+			parse: [],
+			roles: [],
+			users: []
+		}
+	});
+	await msg.suppressEmbeds(true);
+
+	files = Array.from(msg.attachments.values(), (f) => ({
+		type: f.contentType || "application/octet-stream",
+		name: f.name,
+		url: f.url
+	}));
+
+	{
+		const { id, vip } = info;
+		const msgId = msg.id;
+		const avatar = "./local/avatar/" + uid + ".jpg";
+		const avatarBuf = fs.existsSync(avatar) ? fs.readFileSync(avatar) : defaultAvatar;
+
+		for (const socket of chatSockets) {
+			socket.emit("msg", chId, {
+				id: msgId,
+				msg: "",
+				uid: uid,
+				vip: vip,
+				user: id,
+				icon: avatarBuf,
+				files: files
+			});
+		}
+
+		await msgDB.put(msgId, uid);
+	}
 }
 
 async function handleRequestMessages(chId: string, bef: string | undefined, aft: string | undefined): Promise<any> {
@@ -822,137 +951,8 @@ async function handleRequestMessages(chId: string, bef: string | undefined, aft:
 	return messages;
 }
 
-async function handlePostFileMessage(secrets: string, chId: string, files: any[]): Promise<void> {
-	if (typeof secrets !== "string" || secrets.length !== 2048)
-		throw new Error("Invalid token");
-	if (typeof chId !== "string" || chId.length === 0)
-		throw new Error("Invalid channel ID");
-	if (!Array.isArray(files) || files.length < 1 || files.length > 10)
-		throw new Error("Invalid attachment data");
-
-	const uid = await optGet(secretsDB, secrets);
-	if (uid == null)
-		throw new Error("Invalid credentials");
-
-	const info = await optUserInfo(uid);
-	if (info == null)
-		throw new Error("Internal database error");
-
-	const channel = await client.channels.fetch(chId, {
-		cache: true,
-		force: true,
-		allowUnknownGuild: false
-	});
-
-	if (channel == null)
-		throw new Error("Failed to resolve channel: " + chId);
-	if (channel.type !== discord.ChannelType.GuildText || !channel.nsfw)
-		throw new Error("Invalid channel for posting files.");
-
-	const msg = await channel.send({
-		files: files,
-		content: "",
-		allowedMentions: {
-			parse: [],
-			roles: [],
-			users: []
-		}
-	});
-	await msg.suppressEmbeds(true);
-
-	files = Array.from(msg.attachments.values(), (f) => ({
-		type: f.contentType || "application/octet-stream",
-		name: f.name,
-		url: f.url
-	}));
-
-	{
-		const { id, vip } = info;
-		const msgId = msg.id;
-		const avatar = "./local/avatar/" + uid + ".jpg";
-		const avatarBuf = fs.existsSync(avatar) ? fs.readFileSync(avatar) : defaultAvatar;
-
-		for (const socket of chatSockets) {
-			socket.emit("msg", chId, {
-				id: msgId,
-				msg: "",
-				uid: uid,
-				vip: vip,
-				user: id,
-				icon: avatarBuf,
-				files: files
-			});
-		}
-
-		await msgDB.put(msgId, uid);
-	}
-}
-
-async function handlePostMessage(secrets: string, chId: string, text: string): Promise<void> {
-	if (typeof secrets !== "string" || secrets.length !== 2048)
-		throw new Error("Invalid token");
-	if (typeof chId !== "string" || chId.length === 0)
-		throw new Error("Invalid channel ID");
-	if (typeof text !== "string" || ((text = text.trim())).length === 0)
-		throw new Error("Invalid message");
-
-	const uid = await optGet(secretsDB, secrets);
-	if (uid == null)
-		throw new Error("Invalid credentials");
-
-	const info = await optUserInfo(uid);
-	if (info == null)
-		throw new Error("Internal database error");
-
-	const channel = await client.channels.fetch(chId, {
-		cache: true,
-		force: true,
-		allowUnknownGuild: false
-	});
-
-	if (channel == null)
-		throw new Error("Failed to resolve channel: " + chId);
-
-	switch (channel.type) {
-		case discord.ChannelType.GuildText:
-		case discord.ChannelType.PublicThread:
-		case discord.ChannelType.PrivateThread:
-			break;
-		default:
-			throw new Error("Unsupported channel type: " + channel.type);
-	}
-
-	const { id, vip } = info;
-
-	const msg = await channel.send({
-		content: "**" + id + ":**\n" + text,
-		allowedMentions: {
-			parse: [],
-			roles: [],
-			users: []
-		},
-	});
-	await msg.suppressEmbeds(true);
-
-	{
-		const msgId = msg.id;
-		const avatar = "./local/avatar/" + uid + ".jpg";
-		const avatarBuf = fs.existsSync(avatar) ? fs.readFileSync(avatar) : defaultAvatar;
-
-		for (const socket of chatSockets) {
-			socket.emit("msg", chId, {
-				id: msgId,
-				msg: text,
-				uid: uid,
-				vip: vip,
-				user: id,
-				icon: avatarBuf,
-				files: []
-			});
-		}
-
-		await msgDB.put(msgId, uid);
-	}
+function handleRequestChannels(): any {
+	return config.channels;
 }
 
 function handleCount(id: any) {
@@ -1118,14 +1118,14 @@ async function handleFetch(path: SIOPath, data: any): Promise<any> {
 			return await handleChangeAvatar(data[0], data[1]);
 		case SIOPath.changePassword:
 			return await handleChangePassword(data[0], data[1], data[2]);
-		case SIOPath.requestchannels:
-			return handleRequestChannels();
-		case SIOPath.requestmessages:
-			return await handleRequestMessages(data[0], data[1], data[2]);
-		case SIOPath.postFileMessage:
-			return await handlePostFileMessage(data[0], data[1], data[2]);
 		case SIOPath.postmessage:
 			return await handlePostMessage(data[0], data[1], data[2]);
+		case SIOPath.postFileMessage:
+			return await handlePostFileMessage(data[0], data[1], data[2]);
+		case SIOPath.requestmessages:
+			return await handleRequestMessages(data[0], data[1], data[2]);
+		case SIOPath.requestchannels:
+			return handleRequestChannels();
 		case SIOPath.count:
 			return handleCount(data);
 		case SIOPath.getCount:

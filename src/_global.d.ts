@@ -65,8 +65,8 @@ declare global {
 		postmessage = 8,
 		postmessage2 = 25,
 		postFileMessage = 12,
-		requestchannels = 22,
 		requestmessages = 7,
+		requestchannels = 22,
 
 		// misc operations
 		count = 14,
