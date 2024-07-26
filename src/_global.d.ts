@@ -45,7 +45,6 @@ declare global {
 		login = 0,
 		login2 = 10,
 		register = 11,
-		validate = 16,
 		verifyemail = 17,
 		verifyemail2 = 18,
 		resetpassword = 21,
@@ -58,12 +57,13 @@ declare global {
 		changePassword = 9,
 
 		// chat operations
-		getdmchat = 27,
 		addfriend = 24,
 		getfriends = 26,
+		newchannel = 30,
+		getchannels = 27,
 		getmessages = 28,
+		getmsgtexts = 29,
 		postmessage = 8,
-		postmessage2 = 25,
 		postFileMessage = 12,
 		requestmessages = 7,
 		requestchannels = 22,

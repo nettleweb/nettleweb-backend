@@ -24,7 +24,7 @@ function sendHttpRequest(url: URL, body: import("stream").Readable, method: stri
 		method: method,
 		headers: headers,
 		setHost: true,
-		maxHeaderSize: 8192
+		maxHeaderSize: 32768
 	});
 
 	body.pipe(outgoing, { end: true });
@@ -33,6 +33,60 @@ function sendHttpRequest(url: URL, body: import("stream").Readable, method: stri
 		outgoing.on("response", (res) => resolve(res));
 		outgoing.on("error", (err) => reject(err));
 	});
+}
+
+function unsafeHeaders(headers: http.IncomingHttpHeaders): boolean {
+	const ip = headers["cf-connecting-ipv6"] || headers["cf-connecting-ip"];
+	if (typeof ip !== "string" || ip.length < 2)
+		return true;
+
+	if (ip.indexOf(".", 1) > 1) { // ipv4
+		const parts = ip.split(".", 4).map(BigInt);
+		const num =
+			((parts[0] & 0xffn) << 24n) +
+			((parts[1] & 0xffn) << 16n) +
+			((parts[2] & 0xffn) << 8n) +
+			(parts[3] & 0xffn);
+
+		for (const [i1, i2] of ipv4asn) {
+			if (num >= i1 && num <= i2) {
+				console.log("Rejected: " + ip + "; " + num);
+				return true;
+			}
+		}
+	} else {
+		const parts: any[] = ip.split(":", 8);
+
+		{
+			const i = parts.indexOf("");
+			if (i >= 0) {
+				while (parts.length < 8)
+					parts.splice(i, 0, "");
+			}
+		}
+
+		for (let i = 0; i < 8; i++)
+			parts[i] = BigInt(parseInt(parts[i], 16) || 0);
+
+		const num =
+			((parts[0] & 0xffffn) << 112n) +
+			((parts[1] & 0xffffn) << 96n) +
+			((parts[2] & 0xffffn) << 80n) +
+			((parts[3] & 0xffffn) << 64n) +
+			((parts[4] & 0xffffn) << 48n) +
+			((parts[5] & 0xffffn) << 32n) +
+			((parts[6] & 0xffffn) << 16n) +
+			(parts[7] & 0xffffn);
+
+		for (const [i1, i2] of ipv6asn) {
+			if (num >= i1 && num <= i2) {
+				console.log("Rejected: " + ip + "; " + num);
+				return true;
+			}
+		}
+	}
+
+	return false;
 }
 
 function handleRequest(req: http.IncomingMessage, res: http.ServerResponse) {
@@ -47,7 +101,7 @@ function handleRequest(req: http.IncomingMessage, res: http.ServerResponse) {
 		return;
 	}
 
-	if (host === "gh.whitespider.dev") {
+	const __gotoGhProxy = () => {
 		const url = new URL(rawPath, "https://github.com/");
 		switch (url.pathname) {
 			case "/robots.txt":
@@ -68,7 +122,7 @@ function handleRequest(req: http.IncomingMessage, res: http.ServerResponse) {
 		res.on("close", () => controller.abort());
 
 		for (const k of Object.keys(headers)) {
-			if (k.startsWith("sec-"))
+			if (k.startsWith("sec-") || k.startsWith("cf-"))
 				delete headers[k];
 		}
 
@@ -81,6 +135,7 @@ function handleRequest(req: http.IncomingMessage, res: http.ServerResponse) {
 			const headers = msg.headers;
 
 			if (status >= 200 && status < 300) {
+				delete headers["referrer-policy"];
 				delete headers["x-frame-options"];
 				delete headers["permissions-policy"];
 				delete headers["content-security-policy"];
@@ -89,8 +144,7 @@ function handleRequest(req: http.IncomingMessage, res: http.ServerResponse) {
 				delete headers["access-control-allow-headers"];
 
 				headers["Referrer-Policy"] = "no-referrer";
-				headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=(), accelerometer=(), display-capture=(), browsing-topics=(), screen-wake-lock=()";
-				headers["Content-Security-Policy"] = "base-uri 'self'; sandbox allow-forms allow-modals allow-pointer-lock allow-popups allow-same-origin allow-scripts; upgrade-insecure-requests";
+				headers["Permissions-Policy"] = "camera=(), gyroscope=(), microphone=(), geolocation=(), local-fonts=(), accelerometer=(), browsing-topics=(), display-capture=(), screen-wake-lock=()";
 
 				res.writeHead(200, "", headers);
 
@@ -119,7 +173,45 @@ function handleRequest(req: http.IncomingMessage, res: http.ServerResponse) {
 			res.writeHead(500, "", { "Content-Type": "text/plain" });
 			res.end("500 Internal Server Error", "utf-8");
 		});
+	};
+
+	if (host === "gh.whitespider.dev") {
+		if (unsafeHeaders(headers)) {
+			res.writeHead(403, "", { "Content-Type": "text/plain" });
+			res.end("403 Forbidden", "utf-8");
+			return;
+		}
+
+		switch (headers["cf-ipcountry"]) {
+			case "XX":
+				res.writeHead(403, "", { "Content-Type": "text/plain" });
+				res.end("403 Forbidden", "utf-8");
+				break;
+			case "T1":
+			case "CN":
+			case "HK":
+			case "TW":
+				__gotoGhProxy();
+				break;
+			default:
+				res.writeHead(302, "", { "Content-Type": "text/plain", "Location": "https://" + Math.floor(Date.now() / 900000).toString(34) + ".catfish.gq" + rawPath });
+				res.end("302 Found", "utf-8");
+				break;
+		}
+
 		return;
+	}
+
+	if (host.endsWith(".catfish.gq")) {
+		const seed = host.slice(0, host.indexOf(".", 1));
+		if (seed === Math.floor(Date.now() / 900000).toString(34)) {
+			__gotoGhProxy();
+			return;
+		} else {
+			res.writeHead(404, "", { "Content-Type": "text/plain" });
+			res.end("Link Expired\n\nPlease request a new link from the upstream.");
+			return;
+		}
 	}
 
 	switch (method) {
@@ -142,14 +234,10 @@ function handleRequest(req: http.IncomingMessage, res: http.ServerResponse) {
 	}
 
 	if (host === "secure.nettleweb.com") {
-		{
-			const ua = headers["user-agent"]?.toLowerCase();
-			if (ua == null || ua.length === 0 || ua.indexOf("google") >= 0 || ua.indexOf("bot") >= 0 ||
-				!ua.startsWith("mozilla/5.0 ") || headers["cookie"] != null || headers["origin"] != null) {
-				res.writeHead(403, "", { "Content-Type": "text/plain" });
-				res.end("403 Forbidden", "utf-8");
-				return;
-			}
+		if (unsafeHeaders(headers) || !(headers["user-agent"] || "").startsWith("Mozilla/5.0 ")) {
+			res.writeHead(403, "", { "Content-Type": "text/plain" });
+			res.end("403 Forbidden", "utf-8");
+			return;
 		}
 
 		const url = new URL(rawPath, "https://nettleweb.com/");
@@ -435,10 +523,6 @@ async function handleRegister(user: string, pass: string, email: String): Promis
 		user: user,
 		pass: pass
 	});
-}
-
-async function handleValidate(secrets: string): Promise<boolean> {
-	return typeof secrets === "string" && secrets.length === 2048 && (await optGet(secretsDB, secrets)) != null;
 }
 
 async function handleVerifyEmail(user: string, code: string): Promise<string> {
@@ -746,13 +830,138 @@ async function handleChangePassword(secrets: string, curPass: string, newPass: s
 	await putUserInfo(uid, info);
 }
 
+async function handleNewChannel(secrets: string, users: string[], name: string): Promise<any> {
+	if (typeof secrets !== "string" || secrets.length !== 2048)
+		throw new Error("Invalid token");
+	if (!Array.isArray(users) || users.length < 2)
+		throw new Error("Invalid member list");
+	if (typeof name !== "string" || (name = name.trim()).length === 0)
+		throw new Error("Invalid channel name");
+
+	const uid = await optGet(secretsDB, secrets);
+	if (uid == null)
+		throw new Error("Invalid credentials");
+	if (users.indexOf(uid) < 0)
+		throw new Error("Member list must include the owner");
+
+	const chId = "m" + Date.now().toString(36);
+
+	for (const user of users) {
+		const list = await optGet(channelsDB, user);
+		if (list == null)
+			await channelsDB.put(user, chId);
+		else
+			await channelsDB.put(user, list + "," + chId);
+	}
+
+	await chnlInfoDB.put(chId, name + ";" + (users.length === 2 ? "d" : "g") + ";" + users.join(","));
+
+	return chId;
+}
+
+async function handleGetChannels(secrets: string): Promise<any> {
+	if (typeof secrets !== "string" || secrets.length !== 2048)
+		throw new Error("Invalid token");
+
+	const uid = await optGet(secretsDB, secrets);
+	if (uid == null)
+		throw new Error("Invalid credentials");
+
+	const data = await optGet(channelsDB, uid);
+	if (data == null)
+		return [];
+
+	const list: any[] = data.split(",", Chat.standardLimit);
+	for (let i = 0; i < list.length; i++) {
+		const id = list[i];
+
+		const info = await optGet(chnlInfoDB, id);
+		if (info == null)
+			throw new Error("Internal chat database error. Missing: " + id);
+
+		const [name, type, users] = info.split(";", 3);
+		const ulist = users.split(",", Chat.standardLimit);
+
+		{
+			const i = ulist.indexOf(uid, 0);
+			if (i < 0)
+				throw new Error("Internal chat database error. Missing owner UID");
+
+			ulist.splice(i, 1);
+		}
+
+		list[i] = {
+			id: id,
+			name: name,
+			type: type,
+			users: ulist
+		};
+	}
+
+	return list;
+}
+
+async function handleGetMessages(secrets: string, chId: string): Promise<any> {
+	if (typeof secrets !== "string" || secrets.length !== 2048)
+		throw new Error("Invalid token");
+	if (typeof chId !== "string" || chId.length === 0 || chId.charAt(0) !== "m")
+		throw new Error("Invalid channel ID");
+
+	const uid = await optGet(secretsDB, secrets);
+	if (uid == null)
+		throw new Error("Invalid credentials");
+
+	const info = await optGet(chnlInfoDB, chId);
+	if (info == null)
+		throw new Error("Channel does not exist: " + chId);
+	if (info.split(";", 3)[2].split(",", Chat.standardLimit).indexOf(uid, 0) < 0)
+		throw new Error("Invalid channel access: " + chId);
+
+	return (await optGet(messagesDB, chId))?.split(",", Chat.standardLimit) || [];
+}
+
+async function handleGetMsgTexts(secrets: string, msgId: string): Promise<any> {
+	if (typeof secrets !== "string" || secrets.length !== 2048)
+		throw new Error("Invalid token");
+	if (typeof msgId !== "string" || msgId.length === 0 || msgId.charAt(0) !== "m")
+		throw new Error("Invalid message ID");
+
+	const uid = await optGet(secretsDB, secrets);
+	if (uid == null)
+		throw new Error("Invalid credentials");
+
+	const msg = await optGet(chatDB, msgId);
+	if (msg == null)
+		throw new Error("Message does not exist: " + msgId);
+
+	const [chId, user, text] = msg.split("\0", 3);
+
+	const chinfo = await optGet(chnlInfoDB, chId);
+	if (chinfo == null)
+		throw new Error("Channel does not exist: " + chId);
+	if (chinfo.split(";", 3)[2].split(",", Chat.standardLimit).indexOf(uid, 0) < 0)
+		throw new Error("Invalid channel access: " + chId);
+
+	const { id, vip, avatar } = await handleUserInfo(user);
+
+	return {
+		id: msgId,
+		msg: text,
+		uid: user,
+		vip: vip,
+		user: id,
+		icon: avatar,
+		files: []
+	};
+}
+
 async function handlePostMessage(secrets: string, chId: string, text: string): Promise<void> {
 	if (typeof secrets !== "string" || secrets.length !== 2048)
 		throw new Error("Invalid token");
 	if (typeof chId !== "string" || chId.length === 0)
 		throw new Error("Invalid channel ID");
 	if (typeof text !== "string" || ((text = text.trim())).length === 0)
-		throw new Error("Invalid message");
+		throw new Error("Invalid message content");
 
 	const uid = await optGet(secretsDB, secrets);
 	if (uid == null)
@@ -762,42 +971,42 @@ async function handlePostMessage(secrets: string, chId: string, text: string): P
 	if (info == null)
 		throw new Error("Internal database error");
 
-	const channel = await client.channels.fetch(chId, {
-		cache: true,
-		force: true,
-		allowUnknownGuild: false
-	});
-
-	if (channel == null)
-		throw new Error("Failed to resolve channel: " + chId);
-
-	switch (channel.type) {
-		case discord.ChannelType.GuildText:
-		case discord.ChannelType.PublicThread:
-		case discord.ChannelType.PrivateThread:
-			break;
-		default:
-			throw new Error("Unsupported channel type: " + channel.type);
-	}
-
 	const { id, vip } = info;
+	const avatar = "./local/avatar/" + uid + ".jpg";
+	const avatarBuf = fs.existsSync(avatar) ? fs.readFileSync(avatar) : defaultAvatar;
 
-	const msg = await channel.send({
-		content: "**" + id + ":**\n" + text,
-		allowedMentions: {
-			parse: [],
-			roles: [],
-			users: []
-		},
-	});
-	await msg.suppressEmbeds(true);
+	if (chId.charAt(0) !== "m") {
+		const channel = await client.channels.fetch(chId, {
+			cache: true,
+			force: true,
+			allowUnknownGuild: false
+		});
 
-	{
+		if (channel == null)
+			throw new Error("Failed to resolve channel: " + chId);
+
+		switch (channel.type) {
+			case discord.ChannelType.GuildText:
+			case discord.ChannelType.PublicThread:
+			case discord.ChannelType.PrivateThread:
+				break;
+			default:
+				throw new Error("Unsupported channel type: " + channel.type);
+		}
+
+		const msg = await channel.send({
+			content: "**" + id + ":**\n" + text,
+			allowedMentions: {
+				parse: [],
+				roles: [],
+				users: []
+			},
+		});
+		await msg.suppressEmbeds(true);
+
 		const msgId = msg.id;
-		const avatar = "./local/avatar/" + uid + ".jpg";
-		const avatarBuf = fs.existsSync(avatar) ? fs.readFileSync(avatar) : defaultAvatar;
 
-		for (const socket of chatSockets) {
+		for (const socket of sockets.values()) {
 			socket.emit("msg", chId, {
 				id: msgId,
 				msg: text,
@@ -810,6 +1019,40 @@ async function handlePostMessage(secrets: string, chId: string, text: string): P
 		}
 
 		await msgDB.put(msgId, uid);
+	} else {
+		const chinfo = await optGet(chnlInfoDB, chId);
+		if (chinfo == null)
+			throw new Error("Channel does not exist: " + chId);
+
+		const users = chinfo.split(";", 3)[2].split(",", Chat.standardLimit);
+		if (users.indexOf(uid, 0) < 0)
+			throw new Error("Invalid channel access: " + chId);
+
+		const msgId = "m" + Date.now().toString(36);
+		await chatDB.put(msgId, chId + "\0" + uid + "\0" + text);
+
+		{
+			const msgs = await optGet(messagesDB, chId);
+			if (msgs == null)
+				await messagesDB.put(chId, msgId);
+			else
+				await messagesDB.put(chId, msgs + "," + msgId);
+		}
+
+		for (const user of users) {
+			const sock = sockets.get(user);
+			if (sock != null) {
+				sock.emit("msg", chId, {
+					id: msgId,
+					msg: text,
+					uid: uid,
+					vip: vip,
+					user: id,
+					icon: avatarBuf,
+					files: []
+				});
+			}
+		}
 	}
 }
 
@@ -863,7 +1106,7 @@ async function handlePostFileMessage(secrets: string, chId: string, files: any[]
 		const avatar = "./local/avatar/" + uid + ".jpg";
 		const avatarBuf = fs.existsSync(avatar) ? fs.readFileSync(avatar) : defaultAvatar;
 
-		for (const socket of chatSockets) {
+		for (const socket of sockets.values()) {
 			socket.emit("msg", chId, {
 				id: msgId,
 				msg: "",
@@ -1096,8 +1339,6 @@ async function handleFetch(path: SIOPath, data: any): Promise<any> {
 			return await handleLogin2(data[0], data[1]);
 		case SIOPath.register:
 			return await handleRegister(data[0], data[1], data[2]);
-		case SIOPath.validate:
-			return await handleValidate(data);
 		case SIOPath.verifyemail:
 			return await handleVerifyEmail(data[0], data[1]);
 		case SIOPath.verifyemail2:
@@ -1118,6 +1359,14 @@ async function handleFetch(path: SIOPath, data: any): Promise<any> {
 			return await handleChangeAvatar(data[0], data[1]);
 		case SIOPath.changePassword:
 			return await handleChangePassword(data[0], data[1], data[2]);
+		case SIOPath.newchannel:
+			return await handleNewChannel(data[0], data[1], data[2]);
+		case SIOPath.getchannels:
+			return await handleGetChannels(data);
+		case SIOPath.getmessages:
+			return await handleGetMessages(data[0], data[1]);
+		case SIOPath.getmsgtexts:
+			return await handleGetMsgTexts(data[0], data[1]);
 		case SIOPath.postmessage:
 			return await handlePostMessage(data[0], data[1], data[2]);
 		case SIOPath.postFileMessage:
@@ -1145,16 +1394,18 @@ async function handleSignal(signal: string) {
 		stderr.write("Received signal: " + signal + "\n");
 		stderr.write("Stopping services...");
 
-		io.disconnectSockets(true);
-		httpServer.closeAllConnections();
-
 		await idDB.close();
 		await msgDB.close();
 		await emailDB.close();
 		await secretsDB.close();
+		await friendsDB.close();
+		await chnlInfoDB.close();
+		await channelsDB.close();
+		await messagesDB.close();
 
 		await client.destroy();
 		await userDB.close();
+		await chatDB.close();
 		await model.dispose();
 		await llama.dispose();
 		process.exit(0);
@@ -1173,7 +1424,7 @@ function requestCB(req: http.IncomingMessage, res: http.ServerResponse) {
 
 function upgradeCB(req: http.IncomingMessage, socket: import("stream").Duplex, head: Buffer) {
 	const path = req.url;
-	if (path == null || !path.startsWith("/_api_/"))
+	if (path == null || !path.startsWith("/api-v2/"))
 		socket.end("Forbidden", "utf-8");
 }
 
@@ -1216,12 +1467,45 @@ fs.mkdirSync("./local/chrome", { mode: 0o700, recursive: true });
 fs.mkdirSync("./local/models", { mode: 0o700, recursive: true });
 fs.mkdirSync("./local/sessions", { mode: 0o700, recursive: true });
 
+Object.defineProperty(BigInt.prototype, "toJSON", {
+	value: function (this: bigint) {
+		return this.toString(10);
+	},
+	writable: false,
+	enumerable: false,
+	configurable: false
+});
+
 //////////////////////////////////////////////////
 // Constants
 //////////////////////////////////////////////////
 
+const enum Chat {
+	standardLimit = 65536
+}
+
 const config = JSON.parse(fs.readFileSync("./local/config.json", "utf-8"));
 const gameList = JSON.parse(fs.readFileSync("./local/list_static.json", "utf-8"));
+
+const sockets: Map<string | number, Socket> = new Map();
+
+const favicon = fs.readFileSync("./res/favicon.ico");
+
+const userRegex = /^[\-a-z0-9]+$/;
+
+const emailRegex = /(?:[a-z0-9!#$%&'*+/=?^_`{|}~-]+(?:\.[a-z0-9!#$%&'*+/=?^_`{|}~-]+)*|"(?:[\x01-\x08\x0b\x0c\x0e-\x1f\x21\x23-\x5b\x5d-\x7f]|\\[\x01-\x09\x0b\x0c\x0e-\x7f])*")@(?:(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z0-9](?:[a-z0-9-]*[a-z0-9])?|\[(?:(?:(2(5[0-5]|[0-4][0-9])|1[0-9][0-9]|[1-9]?[0-9]))\.){3}(?:(2(5[0-5]|[0-4][0-9])|1[0-9][0-9]|[1-9]?[0-9])|[a-z0-9-]*[a-z0-9]:(?:[\x01-\x08\x0b\x0c\x0e-\x1f\x21-\x5a\x53-\x7f]|\\[\x01-\x09\x0b\x0c\x0e-\x7f])+)\])/;
+
+const defaultAvatar = fs.readFileSync("./res/user.png");
+
+const resetTemplate = fs.readFileSync("./res/reset.html", "utf-8");
+
+const resetEmailTemplate = fs.readFileSync("./res/resetemail.html", "utf-8");
+
+const verifyEmailTemplate = fs.readFileSync("./res/verifyemail.html", "utf-8");
+
+//////////////////////////////////////////////////
+// Misc Init
+//////////////////////////////////////////////////
 
 const transport = nodemailer.createTransport({
 	auth: config.emailAuth,
@@ -1244,19 +1528,55 @@ const verifyEmailCodes: ({
 	readonly email: string;
 })[] = [];
 
-const favicon = fs.readFileSync("./res/favicon.ico");
+const ipv4asn: [bigint, bigint][] = await (async () => {
+	if (fs.existsSync("./local/ipv4asn.txt") && fs.statSync("./local/ipv4asn.txt", { bigint: true, throwIfNoEntry: true }).mtimeMs > (Date.now() - 604800000))
+		return JSON.parse(fs.readFileSync("./local/ipv4asn.txt", "utf-8"), (_, v) => typeof v === "string" ? BigInt(v) : v);
 
-const userRegex = /^[\-a-z0-9]+$/;
+	const res = await fetch("https://cdn.jsdelivr.net/npm/@ip-location-db/iptoasn-asn/iptoasn-asn-ipv4-num.csv");
+	if (!res.ok)
+		throw new Error("Failed to update ipv4-asn database. Remote returned error status code: " + res.status);
 
-const emailRegex = /(?:[a-z0-9!#$%&'*+/=?^_`{|}~-]+(?:\.[a-z0-9!#$%&'*+/=?^_`{|}~-]+)*|"(?:[\x01-\x08\x0b\x0c\x0e-\x1f\x21\x23-\x5b\x5d-\x7f]|\\[\x01-\x09\x0b\x0c\x0e-\x7f])*")@(?:(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z0-9](?:[a-z0-9-]*[a-z0-9])?|\[(?:(?:(2(5[0-5]|[0-4][0-9])|1[0-9][0-9]|[1-9]?[0-9]))\.){3}(?:(2(5[0-5]|[0-4][0-9])|1[0-9][0-9]|[1-9]?[0-9])|[a-z0-9-]*[a-z0-9]:(?:[\x01-\x08\x0b\x0c\x0e-\x1f\x21-\x5a\x53-\x7f]|\\[\x01-\x09\x0b\x0c\x0e-\x7f])+)\])/;
+	const data: [bigint, bigint][] = [];
 
-const defaultAvatar = fs.readFileSync("./res/user.png");
+	for (const [i1, i2, ...val] of (await res.text()).trim().split("\n").map((e) => e.split(","))) {
+		const str = val.join(",").trim().toLowerCase();
+		if (str.indexOf("bot") >= 0 || str.indexOf("google") >= 0 || str.indexOf("safety") >= 0 || str.indexOf("security") >= 0 || str.indexOf("netcraft") >= 0)
+			data.push([BigInt(i1), BigInt(i2)]);
+	}
 
-const resetTemplate = fs.readFileSync("./res/reset.html", "utf-8");
+	fs.writeFileSync("./local/ipv4asn.txt", JSON.stringify(data, void 0, "\t"), {
+		mode: 0o600,
+		flush: true,
+		encoding: "utf-8"
+	});
 
-const resetEmailTemplate = fs.readFileSync("./res/resetemail.html", "utf-8");
+	return data;
+})();
 
-const verifyEmailTemplate = fs.readFileSync("./res/verifyemail.html", "utf-8");
+const ipv6asn: [bigint, bigint, string][] = await (async () => {
+	if (fs.existsSync("./local/ipv6asn.txt") && fs.statSync("./local/ipv6asn.txt", { bigint: true, throwIfNoEntry: true }).mtimeMs > (Date.now() - 604800000))
+		return JSON.parse(fs.readFileSync("./local/ipv6asn.txt", "utf-8"), (_, v) => typeof v === "string" ? BigInt(v) : v);
+
+	const res = await fetch("https://cdn.jsdelivr.net/npm/@ip-location-db/iptoasn-asn/iptoasn-asn-ipv6-num.csv");
+	if (!res.ok)
+		throw new Error("Failed to update ipv4-asn database. Remote returned error status code: " + res.status);
+
+	const data: [bigint, bigint][] = [];
+
+	for (const [i1, i2, ...val] of (await res.text()).trim().split("\n").map((e) => e.split(","))) {
+		const str = val.join(",").trim().toLowerCase();
+		if (str.indexOf("bot") >= 0 || str.indexOf("google") >= 0 || str.indexOf("safety") >= 0 || str.indexOf("security") >= 0 || str.indexOf("netcraft") >= 0)
+			data.push([BigInt(i1), BigInt(i2)]);
+	}
+
+	fs.writeFileSync("./local/ipv6asn.txt", JSON.stringify(data, void 0, "\t"), {
+		mode: 0o600,
+		flush: true,
+		encoding: "utf-8"
+	});
+
+	return data;
+})();
 
 //////////////////////////////////////////////////
 // User Database
@@ -1282,11 +1602,6 @@ const idDB = userDB.sublevel<string, string>("!_id_!", {
 	keyEncoding: "utf8",
 	valueEncoding: "utf8"
 });
-const dmDB = userDB.sublevel<string, string>("!_dm_!", {
-	separator: "\n",
-	keyEncoding: "utf8",
-	valueEncoding: "utf8"
-});
 const msgDB = userDB.sublevel<string, string>("!_ms_!", {
 	separator: "\n",
 	keyEncoding: "utf8",
@@ -1308,11 +1623,6 @@ await idDB.open({
 	errorIfExists: false,
 	createIfMissing: true
 });
-await dmDB.open({
-	passive: true,
-	errorIfExists: false,
-	createIfMissing: true
-});
 await msgDB.open({
 	passive: false,
 	errorIfExists: false,
@@ -1324,6 +1634,68 @@ await emailDB.open({
 	createIfMissing: true
 });
 await secretsDB.open({
+	passive: false,
+	errorIfExists: false,
+	createIfMissing: true
+});
+
+//////////////////////////////////////////////////
+// Chat Database
+//////////////////////////////////////////////////
+
+const chatDB = new ClassicLevel<string, string>("./local/chats/", {
+	keyEncoding: "utf8",
+	valueEncoding: "utf8",
+	errorIfExists: false,
+	createIfMissing: true
+});
+await chatDB.open({
+	cacheSize: 8388608,
+	maxFileSize: 4194304,
+	maxOpenFiles: 500,
+	multithreading: false,
+	writeBufferSize: 6291456
+});
+
+await chatDB.clear();
+
+const friendsDB = chatDB.sublevel("2", {
+	separator: "\t",
+	keyEncoding: "utf8",
+	valueEncoding: "utf8"
+});
+const chnlInfoDB = chatDB.sublevel("4", {
+	separator: "\t",
+	keyEncoding: "utf8",
+	valueEncoding: "utf8"
+});
+const channelsDB = chatDB.sublevel("1", {
+	separator: "\t",
+	keyEncoding: "utf8",
+	valueEncoding: "utf8"
+});
+const messagesDB = chatDB.sublevel("3", {
+	separator: "\t",
+	keyEncoding: "utf8",
+	valueEncoding: "utf8"
+});
+
+await friendsDB.open({
+	passive: false,
+	errorIfExists: false,
+	createIfMissing: true
+});
+await chnlInfoDB.open({
+	passive: false,
+	errorIfExists: false,
+	createIfMissing: true
+});
+await channelsDB.open({
+	passive: false,
+	errorIfExists: false,
+	createIfMissing: true
+});
+await messagesDB.open({
 	passive: false,
 	errorIfExists: false,
 	createIfMissing: true
@@ -1389,8 +1761,6 @@ user.setPresence({
 });
 console.log("Logged in as " + user.tag);
 
-const chatSockets: Socket[] = [];
-
 client.on("messageCreate", async (msg) => {
 	const text = msg.content.trim();
 	const msgId = msg.id;
@@ -1409,7 +1779,7 @@ client.on("messageCreate", async (msg) => {
 			const { id, vip, avatar } = await handleUserInfo(uid);
 			const content = text.slice(text.indexOf("\n", 1) + 1);
 
-			for (const socket of chatSockets) {
+			for (const socket of sockets.values()) {
 				socket.emit("msg", channel, {
 					id: msgId,
 					msg: content,
@@ -1429,7 +1799,7 @@ client.on("messageCreate", async (msg) => {
 			forceStatic: true
 		}) || "/res/user.svg";
 
-		for (const socket of chatSockets) {
+		for (const socket of sockets.values()) {
 			socket.emit("msg", channel, {
 				id: msgId,
 				msg: text,
@@ -1444,7 +1814,7 @@ client.on("messageDelete", (msg) => {
 	const msgId = msg.id;
 	const channel = msg.channelId;
 
-	for (const socket of chatSockets)
+	for (const socket of sockets.values())
 		socket.emit("msgdel", channel, msgId);
 });
 client.on("messageUpdate", (omsg, nmsg) => {
@@ -1455,10 +1825,10 @@ client.on("messageUpdate", (omsg, nmsg) => {
 
 	if (author != null && author.id === user.id) {
 		const content = text.slice(text.indexOf("\n", 1) + 1);
-		for (const socket of chatSockets)
+		for (const socket of sockets.values())
 			socket.emit("msgupd", channel, msgId, content);
 	} else {
-		for (const socket of chatSockets)
+		for (const socket of sockets.values())
 			socket.emit("msgupd", channel, msgId, text);
 	}
 });
@@ -1470,9 +1840,9 @@ client.on("messageUpdate", (omsg, nmsg) => {
 const httpServer = https.createServer({
 	key: fs.readFileSync("./local/ssl/key.txt", "utf-8"),
 	cert: fs.readFileSync("./local/ssl/cert.txt", "utf-8"),
-	noDelay: true,
+	noDelay: false,
 	keepAlive: false,
-	maxHeaderSize: 8192,
+	maxHeaderSize: 32768,
 	requestTimeout: 15000,
 }, void 0);
 
@@ -1492,7 +1862,7 @@ httpServer.on("error", errorCB);
 //////////////////////////////////////////////////
 
 const io = new Server(httpServer, {
-	path: "/_api_/",
+	path: "/api-v2/",
 	cors: {
 		origin: "*",
 		maxAge: 7200,
@@ -1518,22 +1888,19 @@ io.on("connection", (socket) => {
 		return;
 	}
 
+	let socketId: string | number = Date.now();
 	let endSession: (() => void) | null;
 
-	socket.on("error", (err) => {
-		console.error("socket error: ", err);
-		socket.disconnect(true);
-		if (endSession != null)
-			endSession();
-	});
 	socket.on("end_session", () => {
 		if (endSession != null)
 			endSession();
 	});
 	socket.on("disconnect", () => {
-		socket.disconnect(true);
 		if (endSession != null)
 			endSession();
+
+		socket.disconnect(true);
+		sockets.delete(socketId);
 	});
 
 	socket.on("ns", (options) => {
@@ -1619,24 +1986,28 @@ io.on("connection", (socket) => {
 			}
 		});
 	});
-
-	socket.on("ncs", () => {
-		if (endSession != null) {
+	socket.on("login", (token) => {
+		if (typeof token !== "string" || token.length !== 2048) {
 			socket.disconnect(true);
 			return;
 		}
 
-		endSession = () => {
-			const i = chatSockets.indexOf(socket);
-			if (i >= 0)
-				chatSockets.splice(i, 1);
+		secretsDB.get(token, (err, res) => {
+			if (err != null) {
+				socket.emit("le", String(err));
+				return;
+			}
 
-			endSession = null;
-		};
+			if (typeof res === "string") {
+				socket.emit("lr", res);
 
-		chatSockets.push(socket);
+				if (typeof socketId === "number") {
+					sockets.delete(socketId);
+					sockets.set(socketId = res, socket);
+				}
+			}
+		});
 	});
-
 	socket.on("fetch", (id, path, data) => {
 		if (typeof id !== "string" || typeof path !== "number") {
 			socket.disconnect(true);
@@ -1761,6 +2132,8 @@ io.on("connection", (socket) => {
 		const msg = config.announce;
 		if (msg != null)
 			socket.emit("an", msg);
+
+		sockets.set(socketId, socket);
 	}
 });
 
