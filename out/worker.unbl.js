@@ -13,7 +13,6 @@ const chrome = await puppeteer.launch({
     pipe: true,
     dumpio: false,
     channel: "chrome",
-    product: "chrome",
     timeout: 10000,
     headless: true,
     userDataDir: dataDir,
@@ -59,6 +58,7 @@ function checkRewriteURL(url) {
         case "https:":
             break;
         case "data:":
+        case "chrome:":
             return url.href;
         default:
             return "about:blank";

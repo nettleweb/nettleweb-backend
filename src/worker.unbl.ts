@@ -17,7 +17,6 @@ const chrome = await puppeteer.launch({
 	pipe: true,
 	dumpio: false,
 	channel: "chrome",
-	product: "chrome",
 	timeout: 10000,
 	headless: true,
 	userDataDir: dataDir,
@@ -70,6 +69,7 @@ function checkRewriteURL(url: URL): string {
 		case "https:":
 			break;
 		case "data:":
+		case "chrome:":
 			return url.href;
 		default:
 			return "about:blank";
@@ -310,7 +310,7 @@ async function stop() {
 async function loop() {
 	const page = pages[focused];
 	if (page != null) {
-		let buffer: Buffer | undefined;
+		let buffer: Uint8Array | undefined;
 
 		try {
 			if (await page.evaluate("document.readyState") !== "loading") {

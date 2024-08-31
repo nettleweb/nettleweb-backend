@@ -11,28 +11,8 @@ import * as nodemailer from "nodemailer";
 import { Server } from "socket.io";
 import { getLlama } from "node-llama-cpp";
 import { ClassicLevel } from "classic-level";
-function sendHttpRequest(url, body, method, headers, signal) {
-    const outgoing = https.request(url, {
-        protocol: "https:",
-        host: url.host,
-        port: url.port,
-        path: url.href.slice(url.origin.length),
-        signal: signal,
-        method: method,
-        headers: headers,
-        setHost: true,
-        maxHeaderSize: 32768
-    });
-    body.pipe(outgoing, { end: true });
-    return new Promise((resolve, reject) => {
-        outgoing.on("response", (res) => resolve(res));
-        outgoing.on("error", (err) => reject(err));
-    });
-}
-function unsafeHeaders(headers) {
-    const ip = headers["cf-connecting-ipv6"] || headers["cf-connecting-ip"];
-    if (typeof ip !== "string" || ip.length < 2)
-        return true;
+import hammerhead from "testcafe-hammerhead";
+function unsafeIp(ip) {
     if (ip.indexOf(".", 1) > 1) { // ipv4
         const parts = ip.split(".", 4).map(BigInt);
         const num = ((parts[0] & 0xffn) << 24n) +
@@ -74,6 +54,12 @@ function unsafeHeaders(headers) {
     }
     return false;
 }
+function unsafeHeaders(headers) {
+    const ip = headers["cf-connecting-ipv6"] || headers["cf-connecting-ip"];
+    if (typeof ip !== "string" || ip.length < 2)
+        return true;
+    return unsafeIp(ip);
+}
 function handleRequest(req, res) {
     const method = req.method;
     const headers = req.headers;
@@ -84,105 +70,43 @@ function handleRequest(req, res) {
         res.end("400 Bad Request", "utf-8");
         return;
     }
-    const __gotoGhProxy = () => {
-        const url = new URL(rawPath, "https://github.com/");
-        switch (url.pathname) {
-            case "/robots.txt":
-                res.writeHead(200, "", { "Content-Type": "text/plain" });
-                res.end("User-agent: *\nDisallow: \n\n", "utf-8");
-                return;
-            case "/favicon.ico":
-                res.writeHead(200, "", { "Content-Type": "image/x-icon" });
-                res.end(favicon, "utf-8");
-                return;
-            default:
-                break;
-        }
-        const controller = new AbortController();
-        req.on("error", (err) => controller.abort(err));
-        res.on("error", (err) => controller.abort(err));
-        res.on("close", () => controller.abort());
-        for (const k of Object.keys(headers)) {
-            if (k.startsWith("sec-") || k.startsWith("cf-"))
-                delete headers[k];
-        }
-        delete headers["host"];
-        delete headers["referer"];
-        delete headers["user-agent"];
-        sendHttpRequest(url, req, method, headers, controller.signal).then((msg) => {
-            const status = msg.statusCode || 200;
-            const headers = msg.headers;
-            if (status >= 200 && status < 300) {
-                delete headers["referrer-policy"];
-                delete headers["x-frame-options"];
-                delete headers["permissions-policy"];
-                delete headers["content-security-policy"];
-                delete headers["access-control-allow-origin"];
-                delete headers["access-control-allow-methods"];
-                delete headers["access-control-allow-headers"];
-                headers["Referrer-Policy"] = "no-referrer";
-                headers["Permissions-Policy"] = "camera=(), gyroscope=(), microphone=(), geolocation=(), local-fonts=(), accelerometer=(), browsing-topics=(), display-capture=(), screen-wake-lock=()";
-                res.writeHead(200, "", headers);
-                if (method === "HEAD")
-                    res.end();
-                else
-                    msg.pipe(res, { end: true });
-            }
-            else {
-                const loc = headers.location || "";
-                const smsg = msg.statusMessage || "";
-                if (status >= 300 && status < 400 && loc.length > 0)
-                    res.writeHead(status, smsg, { "Location": loc, "Content-Type": "text/plain" });
-                else
-                    res.writeHead(status, smsg, { "Content-Type": "text/plain" });
-                if (method === "HEAD")
-                    res.end();
-                else if (smsg.length > 0)
-                    res.end(status.toString(10) + " " + smsg, "utf-8");
-                else
-                    res.end(status.toString(10), "utf-8");
-            }
-        }).catch((err) => {
-            console.error("HTTP relay request error", err);
-            res.writeHead(500, "", { "Content-Type": "text/plain" });
-            res.end("500 Internal Server Error", "utf-8");
-        });
-    };
-    if (host === "gh.whitespider.dev") {
+    if (host === "fuck.accesscam.org" || host === "fuck.accesscam.org:443") {
+        const socket = req.socket;
+        const address = socket.address();
+        if (!("address" in address) || unsafeIp(address.address))
+            socket.end("Forbidden", "utf-8");
+        else
+            webproxy._onRequest(req, res, webproxyinfo);
+        return;
+    }
+    if (host.endsWith(".catfish.gq")) {
         if (unsafeHeaders(headers)) {
+            console.log("DEST: ", host + rawPath);
             res.writeHead(403, "", { "Content-Type": "text/plain" });
             res.end("403 Forbidden", "utf-8");
             return;
         }
-        switch (headers["cf-ipcountry"]) {
-            case "XX":
-                res.writeHead(403, "", { "Content-Type": "text/plain" });
-                res.end("403 Forbidden", "utf-8");
-                break;
-            case "T1":
-            case "CN":
-            case "HK":
-            case "TW":
-                __gotoGhProxy();
-                break;
-            default:
-                res.writeHead(302, "", { "Content-Type": "text/plain", "Location": "https://" + Math.floor(Date.now() / 900000).toString(34) + ".catfish.gq" + rawPath });
-                res.end("302 Found", "utf-8");
-                break;
+        const target = host.slice(0, host.length - 11);
+        if (target.endsWith("-mirror")) {
+            //handleTunnel("https://" + target.slice(0, target.length - 7).replace(/\-/g, ".").replace(/\_/, "-"));
+            res.writeHead(503, "", { "Content-Type": "text/plain" });
+            res.end("503 Service Unavailable", "utf-8");
+            return;
         }
+        if (target.endsWith("-onion")) {
+            res.writeHead(301, "", { "Content-Type": "text/plain", "Location": "https://" + target.slice(0, target.length - 6) + ".onion.net.eu.org" + rawPath });
+            res.end("301 Moved Permanently", "utf-8");
+            return;
+        }
+        res.writeHead(404, "", { "Content-Type": "text/plain" });
+        res.end("404 Not Found");
         return;
     }
-    if (host.endsWith(".catfish.gq")) {
-        const seed = host.slice(0, host.indexOf(".", 1));
-        if (seed === Math.floor(Date.now() / 900000).toString(34)) {
-            __gotoGhProxy();
-            return;
-        }
-        else {
-            res.writeHead(404, "", { "Content-Type": "text/plain" });
-            res.end("Link Expired\n\nPlease request a new link from the upstream.");
-            return;
-        }
+    if (host.endsWith(".onion.net.eu.org")) {
+        //handleTunnel("https://" + host.slice(0, host.length - 11));
+        res.writeHead(503, "", { "Content-Type": "text/plain" });
+        res.end("503 Service Unavailable", "utf-8");
+        return;
     }
     switch (method) {
         case "GET":
@@ -210,6 +134,19 @@ function handleRequest(req, res) {
         }
         const url = new URL(rawPath, "https://nettleweb.com/");
         switch (url.pathname) {
+            case "/tun":
+                {
+                    const purl = url.searchParams.get("url");
+                    if (purl != null && purl.startsWith("http")) {
+                        res.writeHead(302, "", { "Content-Type": "text/plain", "Location": webproxy.openSession(purl, new webproxysession()) });
+                        res.end("302 Found", "utf-8");
+                    }
+                    else {
+                        res.writeHead(400, "", { "Content-Type": "text/plain" });
+                        res.end("400 Bad Request", "utf-8");
+                    }
+                }
+                break;
             case "/reset":
                 {
                     const token = url.searchParams.get("token");
@@ -1182,8 +1119,8 @@ async function handleFetch(path, data) {
 async function handleSignal(signal) {
     if (Reflect.get(process, "__closing", void 0) == null) {
         Reflect.set(process, "__closing", 1, void 0);
-        stderr.write("Received signal: " + signal + "\n");
-        stderr.write("Stopping services...");
+        stderr.write("\n\nReceived signal: " + signal + "\n");
+        stderr.write("Stopping services...\n");
         await idDB.close();
         await msgDB.close();
         await emailDB.close();
@@ -1211,9 +1148,20 @@ function requestCB(req, res) {
     }
 }
 function upgradeCB(req, socket, head) {
-    const path = req.url;
-    if (path == null || !path.startsWith("/api-v2/"))
-        socket.end("Forbidden", "utf-8");
+    const host = req.headers.host;
+    switch (host) {
+        case "fuck.accesscam.org":
+        case "fuck.accesscam.org:443":
+            webproxy._onUpgradeRequest(req, socket, head, webproxyinfo);
+            break;
+        default:
+            {
+                const path = req.url;
+                if (path == null || !path.startsWith("/api-v2/"))
+                    socket.end("Forbidden", "utf-8");
+            }
+            break;
+    }
 }
 function errorCB(err) {
     console.error(err);
@@ -1221,13 +1169,14 @@ function errorCB(err) {
 ////////////////////////////////////////////////////////////
 // INIT
 ////////////////////////////////////////////////////////////
+const [, , ...args] = process.argv;
 const { stdin, stdout, stderr } = process;
-stdin.setEncoding("utf-8");
 stdin.setDefaultEncoding("utf-8");
-stdout.setEncoding("utf-8");
+stdin.setEncoding("utf-8");
 stdout.setDefaultEncoding("utf-8");
-stderr.setEncoding("utf-8");
+stdout.setEncoding("utf-8");
 stderr.setDefaultEncoding("utf-8");
+stderr.setEncoding("utf-8");
 process.chdir(Path.dirname(import.meta.dirname));
 process.on("unhandledRejection", () => {
     // ignore
@@ -1254,6 +1203,33 @@ Object.defineProperty(BigInt.prototype, "toJSON", {
     enumerable: false,
     configurable: false
 });
+for (const arg of args) {
+    if (arg[0] === "-") {
+        const op = arg[1] === "-" ? arg.slice(2) : arg.slice(1);
+        switch (op) {
+            case "help":
+                stdout.write("Usage: ubo-relay [OPTION...]\n\n");
+                stdout.write("\t--help			Show this help message and exit.\n");
+                stdout.write("\t--version		Show version information and exit.\n\n");
+                process.exit(0);
+                break;
+            case "version":
+                stdout.write("v0.1.0\n");
+                process.exit(0);
+                break;
+            default:
+                stderr.write("Error: Invalid option: -" + op + "\n");
+                stderr.write("Try '--help' for more information.\n");
+                process.exit(1);
+                break;
+        }
+    }
+    else {
+        stderr.write("Error: Invalid arguments.");
+        stderr.write("Try '--help' for more information.\n");
+        process.exit(1);
+    }
+}
 const config = JSON.parse(fs.readFileSync("./local/config.json", "utf-8"));
 const gameList = JSON.parse(fs.readFileSync("./local/list_static.json", "utf-8"));
 const sockets = new Map();
@@ -1549,6 +1525,48 @@ client.on("messageUpdate", (omsg, nmsg) => {
 //////////////////////////////////////////////////
 // HTTP Server
 //////////////////////////////////////////////////
+const webproxy = new hammerhead.Proxy();
+const webproxyinfo = webproxy.server1Info = webproxy.server2Info = {
+    port: 443,
+    domain: "https://fuck.accesscam.org",
+    protocol: "https:",
+    hostname: "fuck.accesscam.org",
+    cacheRequests: false,
+    crossDomainPort: 443
+};
+webproxy.proxyOptions = {
+    cache: false,
+    port1: 443,
+    port2: 443,
+    hostname: "fuck.accesscam.org",
+    disableHttp2: false,
+    developmentMode: false,
+    nativeAutomation: false
+};
+webproxy._registerServiceRoutes(false);
+class webproxysession extends hammerhead.Session {
+    constructor() {
+        super(["./local/upload/"], { allowMultipleWindows: false });
+    }
+    getIframePayloadScript() {
+        return Promise.resolve("");
+    }
+    getAuthCredentials() {
+        return {};
+    }
+    getPayloadScript() {
+        return Promise.resolve("");
+    }
+    handleFileDownload() {
+    }
+    handleAttachment() {
+    }
+    handlePageError() {
+    }
+}
+//////////////////////////////////////////////////
+// HTTP Server
+//////////////////////////////////////////////////
 const httpServer = https.createServer({
     key: fs.readFileSync("./local/ssl/key.txt", "utf-8"),
     cert: fs.readFileSync("./local/ssl/cert.txt", "utf-8"),
@@ -1557,15 +1575,15 @@ const httpServer = https.createServer({
     maxHeaderSize: 32768,
     requestTimeout: 15000,
 }, void 0);
+httpServer.on("request", requestCB);
+httpServer.on("upgrade", upgradeCB);
+httpServer.on("error", errorCB);
 httpServer.listen(443, "0.0.0.0", 255, () => {
     let address = httpServer.address() || "unknown address";
     if (typeof address !== "string")
         address = address.address + ":" + address.port;
     console.log("HTTP server started on " + address);
 });
-httpServer.on("request", requestCB);
-httpServer.on("upgrade", upgradeCB);
-httpServer.on("error", errorCB);
 //////////////////////////////////////////////////
 // socket.io
 //////////////////////////////////////////////////
