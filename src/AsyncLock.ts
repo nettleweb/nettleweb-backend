@@ -1,18 +1,8 @@
-export default class AsyncLock implements globalThis.AsyncLock {
+import Null from "./Null.js";
+
+export default class AsyncLock extends Null implements globalThis.AsyncLock {
 	#v0: boolean = false;
 	#g0: Function[] = [];
-
-	static {
-		const __proto__ = AsyncLock.prototype;
-		Object.setPrototypeOf(__proto__, null);
-		Object.defineProperty(__proto__, Symbol.toStringTag, {
-			value: "AsyncLock",
-			writable: false,
-			enumerable: false,
-			configurable: false
-		});
-		Object.freeze(__proto__);
-	}
 
 	get locked(): boolean {
 		return this.#v0;

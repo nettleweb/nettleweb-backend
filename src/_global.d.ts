@@ -1,14 +1,18 @@
 declare global {
 	export type nul = null | void | undefined;
 
+	export interface Null {
+	}
+	export interface NullConstructor {
+		(): Null;
+		new(): Null;
+		readonly prototype: Null;
+	}
+
 	export interface AsyncLock extends PromiseLike<void> {
 		readonly locked: boolean;
 		readonly lock: () => void;
 		readonly unlock: () => void;
-	}
-	export interface AsyncLockConstructor {
-		new(): AsyncLock;
-		readonly prototype: AsyncLock;
 	}
 
 	export const enum UserVip {
@@ -70,7 +74,9 @@ declare global {
 
 		// misc operations
 		count = 14,
+		tunnel = 41,
 		getCount = 15,
+		ytsearch = 40,
 		uploadGame = 13,
 		editGameInfo = 23
 	}

@@ -15,7 +15,14 @@ import { ClassicLevel } from "classic-level";
 import { AbstractLevel } from "abstract-level";
 import hammerhead from "testcafe-hammerhead";
 
-function unsafeIp(ip: string): boolean {
+function unsafeHeaders(headers: http.IncomingHttpHeaders): boolean {
+	if (!(headers["user-agent"] || "").startsWith("Mozilla/5.0 "))
+		return true;
+
+	const ip = headers["cf-connecting-ipv6"] || headers["cf-connecting-ip"];
+	if (typeof ip !== "string" || ip.length < 2)
+		return true;
+
 	if (ip.indexOf(".", 1) > 1) { // ipv4
 		const parts = ip.split(".", 4).map(BigInt);
 		const num =
@@ -65,70 +72,32 @@ function unsafeIp(ip: string): boolean {
 	return false;
 }
 
-function unsafeHeaders(headers: http.IncomingHttpHeaders): boolean {
-	const ip = headers["cf-connecting-ipv6"] || headers["cf-connecting-ip"];
-	if (typeof ip !== "string" || ip.length < 2)
-		return true;
-
-	return unsafeIp(ip);
-}
-
 function handleRequest(req: http.IncomingMessage, res: http.ServerResponse) {
 	const method = req.method;
 	const headers = req.headers;
 	const rawPath = req.url;
 	const host = headers.host;
 
-	if (method == null || rawPath == null || host == null) {
+	if (method == null || rawPath == null || host == null || rawPath[0] !== "/") {
 		res.writeHead(400, "", { "Content-Type": "text/plain" });
 		res.end("400 Bad Request", "utf-8");
 		return;
 	}
 
-	if (host === "fuck.accesscam.org" || host === "fuck.accesscam.org:443") {
-		const socket = req.socket;
-		const address = socket.address();
+	if (host === "giigle.cf" || host === "giigle.cf:443") {
+		const sock = req.socket;
+		const addr = sock.address();
 
-		if (!("address" in address) || unsafeIp(address.address))
-			socket.end("Forbidden", "utf-8");
-		else
-			webproxy._onRequest(req, res, webproxyinfo);
+		if ("address" in addr) {
+			headers["cf-connecting-ip"] = addr.address;
 
-		return;
-	}
-
-	if (host.endsWith(".catfish.gq")) {
-		if (unsafeHeaders(headers)) {
-			console.log("DEST: ", host + rawPath);
-			res.writeHead(403, "", { "Content-Type": "text/plain" });
-			res.end("403 Forbidden", "utf-8");
-			return;
+			if (!unsafeHeaders(headers)) {
+				webproxy._onRequest(req, res, webproxyinfo);
+				return;
+			}
 		}
 
-		const target = host.slice(0, host.length - 11);
-
-		if (target.endsWith("-mirror")) {
-			//handleTunnel("https://" + target.slice(0, target.length - 7).replace(/\-/g, ".").replace(/\_/, "-"));
-			res.writeHead(503, "", { "Content-Type": "text/plain" });
-			res.end("503 Service Unavailable", "utf-8");
-			return;
-		}
-
-		if (target.endsWith("-onion")) {
-			res.writeHead(301, "", { "Content-Type": "text/plain", "Location": "https://" + target.slice(0, target.length - 6) + ".onion.net.eu.org" + rawPath });
-			res.end("301 Moved Permanently", "utf-8");
-			return;
-		}
-
-		res.writeHead(404, "", { "Content-Type": "text/plain" });
-		res.end("404 Not Found");
-		return;
-	}
-
-	if (host.endsWith(".onion.net.eu.org")) {
-		//handleTunnel("https://" + host.slice(0, host.length - 11));
-		res.writeHead(503, "", { "Content-Type": "text/plain" });
-		res.end("503 Service Unavailable", "utf-8");
+		sock.end("Forbidden", "utf-8");
 		return;
 	}
 
@@ -152,7 +121,7 @@ function handleRequest(req: http.IncomingMessage, res: http.ServerResponse) {
 	}
 
 	if (host === "secure.nettleweb.com") {
-		if (unsafeHeaders(headers) || !(headers["user-agent"] || "").startsWith("Mozilla/5.0 ")) {
+		if (unsafeHeaders(headers)) {
 			res.writeHead(403, "", { "Content-Type": "text/plain" });
 			res.end("403 Forbidden", "utf-8");
 			return;
@@ -160,18 +129,6 @@ function handleRequest(req: http.IncomingMessage, res: http.ServerResponse) {
 
 		const url = new URL(rawPath, "https://nettleweb.com/");
 		switch (url.pathname) {
-			case "/tun":
-				{
-					const purl = url.searchParams.get("url");
-					if (purl != null && purl.startsWith("http")) {
-						res.writeHead(302, "", { "Content-Type": "text/plain", "Location": webproxy.openSession(purl, new webproxysession()) });
-						res.end("302 Found", "utf-8");
-					} else {
-						res.writeHead(400, "", { "Content-Type": "text/plain" });
-						res.end("400 Bad Request", "utf-8");
-					}
-				}
-				break;
 			case "/reset":
 				{
 					const token = url.searchParams.get("token");
@@ -245,11 +202,7 @@ function handleRequest(req: http.IncomingMessage, res: http.ServerResponse) {
 				break;
 		}
 	} else {
-		if (host.endsWith(".unbioctium.com"))
-			res.writeHead(301, "", { "Content-Type": "text/plain", "Location": "https://unbioctium.com/" });
-		else
-			res.writeHead(301, "", { "Content-Type": "text/plain", "Location": "https://nettleweb.com/" });
-
+		res.writeHead(301, "", { "Content-Type": "text/plain", "Location": host.endsWith(".unbioctium.com") ? "https://unbioctium.com/" : "https://nettleweb.com/" });
 		res.end("301 Moved Permanently", "utf-8");
 	}
 }
@@ -1143,8 +1096,32 @@ function handleCount(id: any) {
 	});
 }
 
+function handleTunnel(url: any): any {
+	if (typeof url !== "string" || !url.startsWith("http") || url.length > 2048)
+		throw new Error("Invalid URL");
+
+	return webproxy.openSession(url, new webproxysession());
+}
+
 function handleGetCount(): any {
 	return JSON.parse(fs.readFileSync("./local/count.txt", "utf-8"));
+}
+
+async function handleYtSearch(q: string, page: string | nul): Promise<any> {
+	if (typeof q !== "string" || q.length > 100)
+		throw new Error("Invalid query string");
+	if (typeof (page ||= "") !== "string")
+		throw new Error("Invalid page token");
+
+	const url = new URL("https://api.piped.yt/search");
+	if (page.length > 0) {
+		url.pathname = "/nextpage/search";
+		url.searchParams.set("nextpage", page);
+	}
+
+	url.searchParams.set("q", q || " ");
+	url.searchParams.set("filter", "videos");
+	return await fetchJSON(url);
 }
 
 async function handleEditInfo(secrets: string, id: number, name: string, tags: string, desc: string): Promise<void> {
@@ -1180,9 +1157,9 @@ async function handleEditInfo(secrets: string, id: number, name: string, tags: s
 	game.desc = desc;
 
 	{
-		const list = JSON.parse(fs.readFileSync("./local/games/index.json", "utf-8"));
+		const list = JSON.parse(fs.readFileSync("./local/games/edit.json", "utf-8"));
 		list.unshift(game);
-		fs.writeFileSync("./local/games/index.json", JSON.stringify(list, void 0, "\t"), {
+		fs.writeFileSync("./local/games/edit.json", JSON.stringify(list, void 0, "\t"), {
 			mode: 0o600,
 			flush: true,
 			encoding: "utf-8"
@@ -1307,8 +1284,12 @@ async function handleFetch(path: SIOPath, data: any): Promise<any> {
 			return handleRequestChannels();
 		case SIOPath.count:
 			return handleCount(data);
+		case SIOPath.tunnel:
+			return handleTunnel(data);
 		case SIOPath.getCount:
 			return handleGetCount();
+		case SIOPath.ytsearch:
+			return await handleYtSearch(data[0], data[1]);
 		case SIOPath.uploadGame:
 			return await handleUploadGame(data[0], data[1], data[2], data[3], data[4], data[5]);
 		case SIOPath.editGameInfo:
@@ -1353,18 +1334,26 @@ function requestCB(req: http.IncomingMessage, res: http.ServerResponse) {
 }
 
 function upgradeCB(req: http.IncomingMessage, socket: import("stream").Duplex, head: Buffer) {
+	const path = req.url;
 	const host = req.headers.host;
+
+	if (path == null || host == null || path[0] !== "/") {
+		socket.end("Bad Request", "utf-8");
+		return;
+	}
+
 	switch (host) {
-		case "fuck.accesscam.org":
-		case "fuck.accesscam.org:443":
+		case "giigle.cf":
+		case "giigle.cf:443":
 			webproxy._onUpgradeRequest(req, socket, head, webproxyinfo);
 			break;
+		case "service.nettleweb.com":
+		case "__api__0.unbioctium.com":
+			if (!path.startsWith("/webapi/"))
+				socket.end("Forbidden", "utf-8");
+			break;
 		default:
-			{
-				const path = req.url;
-				if (path == null || !path.startsWith("/api-v2/"))
-					socket.end("Forbidden", "utf-8");
-			}
+			socket.end("Invalid Host", "utf-8");
 			break;
 	}
 }
@@ -1440,7 +1429,7 @@ for (const arg of args) {
 				break;
 		}
 	} else {
-		stderr.write("Error: Invalid arguments.");
+		stderr.write("Error: Invalid arguments.\n");
 		stderr.write("Try '--help' for more information.\n");
 		process.exit(1);
 	}
@@ -1479,7 +1468,7 @@ const verifyEmailTemplate = fs.readFileSync("./res/verifyemail.html", "utf-8");
 
 const transport = nodemailer.createTransport({
 	auth: config.emailAuth,
-	host: "smtp.zoho.eu",
+	host: "smtp.sendgrid.net",
 	port: 465,
 	secure: true,
 	requireTLS: true
@@ -1810,9 +1799,9 @@ client.on("messageUpdate", (omsg, nmsg) => {
 const webproxy: any = new hammerhead.Proxy();
 const webproxyinfo = webproxy.server1Info = webproxy.server2Info = {
 	port: 443,
-	domain: "https://fuck.accesscam.org",
+	domain: "https://giigle.cf",
 	protocol: "https:",
-	hostname: "fuck.accesscam.org",
+	hostname: "giigle.cf",
 	cacheRequests: false,
 	crossDomainPort: 443
 };
@@ -1821,7 +1810,7 @@ webproxy.proxyOptions = {
 	cache: false,
 	port1: 443,
 	port2: 443,
-	hostname: "fuck.accesscam.org",
+	hostname: "giigle.cf",
 	disableHttp2: false,
 	developmentMode: false,
 	nativeAutomation: false
@@ -1884,7 +1873,7 @@ httpServer.listen(443, "0.0.0.0", 255, () => {
 //////////////////////////////////////////////////
 
 const io = new Server(httpServer, {
-	path: "/api-v2/",
+	path: "/webapi/",
 	cors: {
 		origin: "*",
 		maxAge: 7200,

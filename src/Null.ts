@@ -1,10 +1,3 @@
-interface Null { }
-interface NullConstructor {
-	(): Null;
-	new(): Null;
-	readonly prototype: Null;
-}
-
 const Null: NullConstructor = function __struct__(this: unknown) {
 	for (let proto = Object.getPrototypeOf(this); proto != null; proto = Object.getPrototypeOf(proto)) {
 		try {
