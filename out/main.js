@@ -1231,11 +1231,16 @@ const verifyEmailTemplate = fs.readFileSync("./res/verifyemail.html", "utf-8");
 // Misc Init
 //////////////////////////////////////////////////
 const transport = nodemailer.createTransport({
-    auth: config.emailAuth,
+    auth: {
+        type: "login",
+        user: "apikey",
+        pass: config.sendgridAPIKey
+    },
     host: "smtp.sendgrid.net",
-    port: 465,
+    port: 587,
+    name: "",
     secure: true,
-    requireTLS: true
+    requireTLS: true,
 });
 const verifyEmailCodes = [];
 const ipv4asn = await (async () => {
