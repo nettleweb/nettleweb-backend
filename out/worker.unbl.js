@@ -12,6 +12,7 @@ let focused = -1;
 const chrome = await puppeteer.launch({
     pipe: true,
     dumpio: false,
+    browser: "chrome",
     channel: "chrome",
     timeout: 10000,
     headless: true,
@@ -83,12 +84,13 @@ async function updatePageSettings(page) {
     await page.setBypassCSP(true);
     await page.setCacheEnabled(true);
     await page.setJavaScriptEnabled(true);
+    await page.setBypassServiceWorker(true);
     await page.setGeolocation({
         accuracy: 1,
         latitude: 0,
         longitude: 0
     });
-    await page.setUserAgent("Mozilla/5.0 (X11; Linux x86_64; rv:125.0) Gecko/20100101 Firefox/125.0", {
+    await page.setUserAgent("Mozilla/5.0 (X11; Linux x86_64; rv:132.0) Gecko/20100101 Firefox/132.0", {
         architecture: "",
         bitness: "",
         brands: [],

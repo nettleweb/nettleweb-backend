@@ -468,7 +468,7 @@ async function handleUserInfo(uid) {
         id: info.id,
         uid: info.uid,
         vip: info.vip,
-        avatar: fs.existsSync(avatar) ? fs.readFileSync(avatar) : defaultAvatar
+        avatar: fs.existsSync(avatar) ? await fs.promises.readFile(avatar) : defaultAvatar
     };
 }
 async function handleUserData(secrets) {
@@ -487,7 +487,7 @@ async function handleUserData(secrets) {
         vip: info.vip,
         name: info.name,
         email: info.email,
-        avatar: fs.existsSync(avatar) ? fs.readFileSync(avatar) : defaultAvatar
+        avatar: fs.existsSync(avatar) ? await fs.promises.readFile(avatar) : defaultAvatar
     };
 }
 async function handleChangeId(secrets, newId) {
@@ -708,7 +708,7 @@ async function handlePostMessage(secrets, chId, text) {
         throw new Error("Internal database error");
     const { id, vip } = info;
     const avatar = "./local/avatar/" + uid + ".jpg";
-    const avatarBuf = fs.existsSync(avatar) ? fs.readFileSync(avatar) : defaultAvatar;
+    const avatarBuf = fs.existsSync(avatar) ? await fs.promises.readFile(avatar) : defaultAvatar;
     if (chId.charAt(0) !== "m") {
         const channel = await client.channels.fetch(chId, {
             cache: true,
@@ -821,7 +821,7 @@ async function handlePostFileMessage(secrets, chId, files) {
         const { id, vip } = info;
         const msgId = msg.id;
         const avatar = "./local/avatar/" + uid + ".jpg";
-        const avatarBuf = fs.existsSync(avatar) ? fs.readFileSync(avatar) : defaultAvatar;
+        const avatarBuf = fs.existsSync(avatar) ? await fs.promises.readFile(avatar) : defaultAvatar;
         for (const socket of sockets.values()) {
             socket.emit("msg", chId, {
                 id: msgId,
@@ -1142,6 +1142,7 @@ function upgradeCB(req, socket, head) {
             break;
         case "service.nettleweb.com":
         case "__api__0.unbioctium.com":
+        case "xn--__-api__-vw3k4a7bm.unbioctium.com":
             if (!path.startsWith("/webapi/"))
                 socket.end("Forbidden", "utf-8");
             break;
@@ -1217,8 +1218,8 @@ for (const arg of args) {
         process.exit(1);
     }
 }
-const config = JSON.parse(fs.readFileSync("./local/config.json", "utf-8"));
-const gameList = JSON.parse(fs.readFileSync("./local/list_static.json", "utf-8"));
+const config = Object.freeze(Object.setPrototypeOf(JSON.parse(fs.readFileSync("./local/config.json", "utf-8")), null));
+const gameList = Object.freeze(Object.setPrototypeOf(JSON.parse(fs.readFileSync("./local/list_static.json", "utf-8")), null));
 const sockets = new Map();
 const favicon = fs.readFileSync("./res/favicon.ico");
 const userRegex = /^[\-a-z0-9]+$/;
@@ -1231,13 +1232,9 @@ const verifyEmailTemplate = fs.readFileSync("./res/verifyemail.html", "utf-8");
 // Misc Init
 //////////////////////////////////////////////////
 const transport = nodemailer.createTransport({
-    auth: {
-        type: "login",
-        user: "apikey",
-        pass: config.sendgridAPIKey
-    },
-    host: "smtp.sendgrid.net",
-    port: 587,
+    auth: config.emailAuth,
+    host: "mail.smtp2go.com",
+    port: 465,
     name: "",
     secure: true,
     requireTLS: true,
@@ -1401,6 +1398,7 @@ const gpuLock = new AsyncLock();
 const llama = await getLlama({
     gpu: "cuda",
     build: "auto",
+    maxThreads: 16,
     progressLogs: true,
     usePrebuiltBinaries: false,
     existingPrebuiltBinaryMustMatchBuildOptions: true
@@ -1408,7 +1406,7 @@ const llama = await getLlama({
 const model = await llama.loadModel({
     useMmap: false,
     useMlock: false,
-    modelPath: "./local/models/Nous-Hermes-2-Mistral-7B-DPO.Q4_0.gguf",
+    modelPath: config.llamaModelPath,
     gpuLayers: 32,
     checkTensors: true
 });
@@ -1629,72 +1627,56 @@ io.on("connection", (socket) => {
         }
         const landscape = width > height;
         const dataDir = "./local/sessions/" + Date.now().toString(16);
-        fs.cpSync("./local/chrome/data", dataDir, {
+        fs.cp("./local/chrome/data", dataDir, {
             force: true,
             recursive: true,
-            errorOnExist: true
-        });
-        const thread = new worker.Worker(Path.join(import.meta.dirname, "worker.unbl.js"), {
-            name: "Handler",
-            stdin: false,
-            stdout: false,
-            stderr: false,
-            workerData: {
-                touch: touch,
-                width: Math.max(Math.min(width, landscape ? 1280 : 720), 300),
-                height: Math.max(Math.min(height, landscape ? 720 : 1280), 300),
-                dataDir: dataDir,
-                landscape: landscape
+            errorOnExist: true,
+            preserveTimestamps: true
+        }, (err) => {
+            if (err != null) {
+                console.error("Failed to initialize session data directory.");
+                return;
             }
-        });
-        const callback = (...args) => {
-            thread.postMessage(args);
-        };
-        const es = endSession = () => {
-            endSession = null;
-            socket.offAny(callback);
-            thread.removeAllListeners();
-            thread.postMessage(["stop"]);
-        };
-        socket.onAny(callback);
-        thread.on("message", (args) => {
-            socket.emit(...args);
-        });
-        thread.on("error", (err) => {
-            console.error("Worker Error: ", err);
-            if (endSession === es) {
+            const thread = new worker.Worker(Path.join(import.meta.dirname, "worker.unbl.js"), {
+                name: "Handler",
+                stdin: false,
+                stdout: false,
+                stderr: false,
+                workerData: {
+                    touch: touch,
+                    width: Math.max(Math.min(width, landscape ? 1280 : 720), 300),
+                    height: Math.max(Math.min(height, landscape ? 720 : 1280), 300),
+                    dataDir: dataDir,
+                    landscape: landscape
+                }
+            });
+            const callback = (...args) => {
+                thread.postMessage(args);
+            };
+            const es = endSession = () => {
                 endSession = null;
                 socket.offAny(callback);
                 thread.removeAllListeners();
-            }
-            try {
-                fs.rmSync(dataDir, {
-                    force: true,
-                    recursive: true,
-                    maxRetries: 20,
-                    retryDelay: 200
-                });
-            }
-            catch (err) {
-                // ignore
-            }
-        });
-        thread.on("exit", () => {
-            if (endSession === es) {
-                socket.offAny(callback);
-                thread.removeAllListeners();
-            }
-            try {
-                fs.rmSync(dataDir, {
-                    force: true,
-                    recursive: true,
-                    maxRetries: 20,
-                    retryDelay: 200
-                });
-            }
-            catch (err) {
-                // ignore
-            }
+                thread.postMessage(["stop"]);
+            };
+            socket.onAny(callback);
+            thread.on("message", (args) => {
+                socket.emit(...args);
+            });
+            thread.on("error", (err) => {
+                console.error("Worker Error: ", err);
+                if (endSession === es) {
+                    endSession = null;
+                    socket.offAny(callback);
+                    thread.removeAllListeners();
+                }
+            });
+            thread.on("exit", () => {
+                if (endSession === es) {
+                    socket.offAny(callback);
+                    thread.removeAllListeners();
+                }
+            });
         });
     });
     socket.on("login", (token) => {
@@ -1734,6 +1716,7 @@ io.on("connection", (socket) => {
             socket.disconnect(true);
             return;
         }
+        const { llamaModelB1: b1, llamaModelB2: b2, llamaModelEOS: eos } = config;
         let prompt = "";
         try {
             for (const e of messages) {
@@ -1744,10 +1727,10 @@ io.on("connection", (socket) => {
                     throw new Error("Invalid message text: " + text);
                 switch (role) {
                     case "u":
-                        prompt += "<|im_start|>user\n" + text + "<|im_end|>\n";
+                        prompt += b1 + text + eos;
                         break;
                     case "a":
-                        prompt += "<|im_start|>assistant\n" + text + "<|im_end|>\n";
+                        prompt += b2 + text + eos;
                         break;
                     default:
                         throw new Error("Invalid message role: " + role);
@@ -1757,10 +1740,10 @@ io.on("connection", (socket) => {
             if (length === 0)
                 throw new Error("Message must not be empty.");
             if (length > 65536) {
-                const i = prompt.indexOf("<|im_end|>\n", length - 65536);
+                const i = prompt.indexOf(eos, length - 65536);
                 prompt = i >= 0 ? prompt.slice(i + 11, length) : "";
             }
-            prompt += "<|im_start|>assistant\n";
+            prompt += b2;
         }
         catch (err) {
             // This should never happen if the client sends the request correctly
@@ -1779,12 +1762,17 @@ io.on("connection", (socket) => {
         let sequence;
         try {
             context = await model.createContext({
-                seed: 0,
                 threads: 4,
                 sequences: 1,
                 batchSize: 128,
                 contextSize: 2048,
-                createSignal: signal
+                createSignal: signal,
+                flashAttention: true,
+                performanceTracking: false,
+                failedCreationRemedy: {
+                    retries: 4,
+                    autoContextSizeShrink: 0.1
+                }
             });
             sequence = context.getSequence({
                 contextShift: {
@@ -1794,6 +1782,7 @@ io.on("connection", (socket) => {
             });
             const tokens = [];
             for await (const token of sequence.evaluate(model.tokenize(prompt, true), {
+                seed: 0,
                 minP: 0,
                 topK: 40,
                 topP: 0.4,
