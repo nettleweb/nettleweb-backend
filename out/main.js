@@ -900,20 +900,11 @@ async function handleRequestMessages(chId, bef, aft) {
     }
     return messages;
 }
-function handleRequestChannels() {
-    return config.channels;
-}
 function handleCount(id) {
     if (typeof id !== "number" || !Number.isSafeInteger(id) || id < 1640995200000 || id > Date.now())
         throw new Error("Invalid entry ID");
-    const data = JSON.parse(fs.readFileSync("./local/count.txt", "utf-8"));
     id = id.toString(36);
-    data[id] = (data[id] || 0) + 1;
-    fs.writeFileSync("./local/count.txt", JSON.stringify(data, void 0, "\t"), {
-        mode: 0o600,
-        flush: true,
-        encoding: "utf-8"
-    });
+    count[id] = (count[id] || 0) + 1;
 }
 function handleTunnel(url) {
     if (typeof url !== "string" || !url.startsWith("http") || url.length > 2048)
@@ -921,7 +912,10 @@ function handleTunnel(url) {
     return webproxy.openSession(url, new webproxysession());
 }
 function handleGetCount() {
-    return JSON.parse(fs.readFileSync("./local/count.txt", "utf-8"));
+    return count;
+}
+function handleRequestChannels() {
+    return config.channels;
 }
 async function handleYtSearch(q, page) {
     if (typeof q !== "string" || q.length > 100)
@@ -1098,8 +1092,13 @@ async function handleFetch(path, data) {
     }
 }
 async function handleSignal(signal) {
-    if (Reflect.get(process, "__closing", void 0) == null) {
-        Reflect.set(process, "__closing", 1, void 0);
+    if (__state__ === 0) {
+        __state__ = 1;
+        fs.writeFileSync("./local/count.txt", JSON.stringify(count, void 0, "\t"), {
+            mode: 0o600,
+            flush: true,
+            encoding: "utf-8"
+        });
         stderr.write("\n\nReceived signal: " + signal + "\n");
         stderr.write("Stopping services...\n");
         await idDB.close();
@@ -1157,6 +1156,7 @@ function errorCB(err) {
 ////////////////////////////////////////////////////////////
 // INIT
 ////////////////////////////////////////////////////////////
+let __state__ = 0;
 const [, , ...args] = process.argv;
 const { stdin, stdout, stderr } = process;
 stdin.setDefaultEncoding("utf-8");
@@ -1166,13 +1166,6 @@ stdout.setEncoding("utf-8");
 stderr.setDefaultEncoding("utf-8");
 stderr.setEncoding("utf-8");
 process.chdir(Path.dirname(import.meta.dirname));
-process.on("unhandledRejection", () => {
-    // ignore
-});
-process.on("uncaughtException", (error, origin) => {
-    stderr.write("Uncaught error: " + origin + "\n");
-    console.error(error);
-});
 dns.setDefaultResultOrder("ipv4first");
 dns.setServers(["1.1.1.1", "1.0.0.1"]);
 dns.promises.setDefaultResultOrder("ipv4first");
@@ -1218,6 +1211,7 @@ for (const arg of args) {
         process.exit(1);
     }
 }
+const count = JSON.parse(fs.readFileSync("./local/count.txt", "utf-8"));
 const config = Object.freeze(Object.setPrototypeOf(JSON.parse(fs.readFileSync("./local/config.json", "utf-8")), null));
 const gameList = Object.freeze(Object.setPrototypeOf(JSON.parse(fs.readFileSync("./local/list_static.json", "utf-8")), null));
 const sockets = new Map();
@@ -1599,7 +1593,7 @@ const io = new Server(httpServer, {
     cleanupEmptyChildNamespaces: true
 });
 io.on("connection", (socket) => {
-    if (Reflect.get(process, "__closing", void 0) != null) {
+    if (__state__ !== 0) {
         socket.disconnect(true);
         return;
     }
@@ -1634,7 +1628,7 @@ io.on("connection", (socket) => {
             preserveTimestamps: true
         }, (err) => {
             if (err != null) {
-                console.error("Failed to initialize session data directory.");
+                console.error("Failed to initialize session data directory: ", err);
                 return;
             }
             const thread = new worker.Worker(Path.join(import.meta.dirname, "worker.unbl.js"), {
@@ -1766,13 +1760,7 @@ io.on("connection", (socket) => {
                 sequences: 1,
                 batchSize: 128,
                 contextSize: 2048,
-                createSignal: signal,
-                flashAttention: true,
-                performanceTracking: false,
-                failedCreationRemedy: {
-                    retries: 4,
-                    autoContextSizeShrink: 0.1
-                }
+                createSignal: signal
             });
             sequence = context.getSequence({
                 contextShift: {
@@ -1818,7 +1806,17 @@ io.on("connection", (socket) => {
         sockets.set(socketId, socket);
     }
 });
+//////////////////////////////////////////////////
+// Error Handlers
+//////////////////////////////////////////////////
 process.on("SIGHUP", handleSignal);
 process.on("SIGINT", handleSignal);
 process.on("SIGTERM", handleSignal);
 process.on("SIGQUIT", handleSignal);
+process.on("uncaughtException", (error, origin) => {
+    stderr.write("Uncaught error: " + origin + "\n");
+    console.error(error);
+});
+process.on("unhandledRejection", () => {
+    // ignore
+});

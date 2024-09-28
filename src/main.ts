@@ -1077,23 +1077,12 @@ async function handleRequestMessages(chId: string, bef: string | undefined, aft:
 	return messages;
 }
 
-function handleRequestChannels(): any {
-	return config.channels;
-}
-
 function handleCount(id: any) {
 	if (typeof id !== "number" || !Number.isSafeInteger(id) || id < 1640995200000 || id > Date.now())
 		throw new Error("Invalid entry ID");
 
-	const data = JSON.parse(fs.readFileSync("./local/count.txt", "utf-8"));
 	id = id.toString(36);
-	data[id] = (data[id] || 0) + 1;
-
-	fs.writeFileSync("./local/count.txt", JSON.stringify(data, void 0, "\t"), {
-		mode: 0o600,
-		flush: true,
-		encoding: "utf-8"
-	});
+	count[id] = (count[id] || 0) + 1;
 }
 
 function handleTunnel(url: any): any {
@@ -1104,7 +1093,11 @@ function handleTunnel(url: any): any {
 }
 
 function handleGetCount(): any {
-	return JSON.parse(fs.readFileSync("./local/count.txt", "utf-8"));
+	return count;
+}
+
+function handleRequestChannels(): any {
+	return config.channels;
 }
 
 async function handleYtSearch(q: string, page: string | nul): Promise<any> {
@@ -1300,8 +1293,15 @@ async function handleFetch(path: SIOPath, data: any): Promise<any> {
 }
 
 async function handleSignal(signal: string) {
-	if (Reflect.get(process, "__closing", void 0) == null) {
-		Reflect.set(process, "__closing", 1, void 0);
+	if (__state__ === 0) {
+		__state__ = 1;
+
+		fs.writeFileSync("./local/count.txt", JSON.stringify(count, void 0, "\t"), {
+			mode: 0o600,
+			flush: true,
+			encoding: "utf-8"
+		});
+
 		stderr.write("\n\nReceived signal: " + signal + "\n");
 		stderr.write("Stopping services...\n");
 
@@ -1369,6 +1369,8 @@ function errorCB(err: Error) {
 // INIT
 ////////////////////////////////////////////////////////////
 
+let __state__ = 0;
+
 const [, , ...args] = process.argv;
 const { stdin, stdout, stderr } = process;
 
@@ -1380,13 +1382,6 @@ stderr.setDefaultEncoding("utf-8");
 stderr.setEncoding("utf-8");
 
 process.chdir(Path.dirname(import.meta.dirname));
-process.on("unhandledRejection", () => {
-	// ignore
-});
-process.on("uncaughtException", (error, origin) => {
-	stderr.write("Uncaught error: " + origin + "\n");
-	console.error(error);
-});
 
 dns.setDefaultResultOrder("ipv4first");
 dns.setServers(["1.1.1.1", "1.0.0.1"]);
@@ -1443,6 +1438,8 @@ for (const arg of args) {
 const enum Chat {
 	standardLimit = 65536
 }
+
+const count = JSON.parse(fs.readFileSync("./local/count.txt", "utf-8"));
 
 const config = Object.freeze(Object.setPrototypeOf(JSON.parse(fs.readFileSync("./local/config.json", "utf-8")), null));
 
@@ -1898,7 +1895,7 @@ const io = new Server(httpServer, {
 	cleanupEmptyChildNamespaces: true
 });
 io.on("connection", (socket) => {
-	if (Reflect.get(process, "__closing", void 0) != null) {
+	if (__state__ !== 0) {
 		socket.disconnect(true);
 		return;
 	}
@@ -1940,7 +1937,7 @@ io.on("connection", (socket) => {
 			preserveTimestamps: true
 		}, (err) => {
 			if (err != null) {
-				console.error("Failed to initialize session data directory.");
+				console.error("Failed to initialize session data directory: ", err);
 				return;
 			}
 
@@ -2140,7 +2137,19 @@ io.on("connection", (socket) => {
 	}
 });
 
+//////////////////////////////////////////////////
+// Error Handlers
+//////////////////////////////////////////////////
+
 process.on("SIGHUP", handleSignal);
 process.on("SIGINT", handleSignal);
 process.on("SIGTERM", handleSignal);
 process.on("SIGQUIT", handleSignal);
+
+process.on("uncaughtException", (error, origin) => {
+	stderr.write("Uncaught error: " + origin + "\n");
+	console.error(error);
+});
+process.on("unhandledRejection", () => {
+	// ignore
+});
