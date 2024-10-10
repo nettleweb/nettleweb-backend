@@ -4,7 +4,6 @@ import Path from "path"
 import http from "http";
 import https from "https";
 import crypto from "crypto";
-import worker from "worker_threads";
 import process from "process";
 import AsyncLock from "./AsyncLock.js";
 import * as discord from "discord.js";
@@ -1085,11 +1084,14 @@ function handleCount(id: any) {
 	count[id] = (count[id] || 0) + 1;
 }
 
-function handleTunnel(url: any): any {
+function handleTunnel(url: any, mode: any): any {
 	if (typeof url !== "string" || !url.startsWith("http") || url.length > 2048)
 		throw new Error("Invalid URL");
 
-	return webproxy.openSession(url, new webproxysession());
+	if (mode === 1)
+		return "https://relay.unbioctium.com/?q=" + encodeURIComponent(url);
+	else
+		return webproxy.openSession(url, new webproxysession());
 }
 
 function handleGetCount(): any {
@@ -1106,7 +1108,7 @@ async function handleYtSearch(q: string, page: string | nul): Promise<any> {
 	if (typeof (page ||= "") !== "string")
 		throw new Error("Invalid page token");
 
-	const url = new URL("https://api.piped.yt/search");
+	const url = new URL("https://pipedapi.kavin.rocks/search");
 	if (page.length > 0) {
 		url.pathname = "/nextpage/search";
 		url.searchParams.set("nextpage", page);
@@ -1278,7 +1280,7 @@ async function handleFetch(path: SIOPath, data: any): Promise<any> {
 		case SIOPath.count:
 			return handleCount(data);
 		case SIOPath.tunnel:
-			return handleTunnel(data);
+			return handleTunnel(data[0], data[1]);
 		case SIOPath.getCount:
 			return handleGetCount();
 		case SIOPath.ytsearch:
@@ -1369,7 +1371,7 @@ function errorCB(err: Error) {
 // INIT
 ////////////////////////////////////////////////////////////
 
-let __state__ = 0;
+let __state__: number = 0;
 
 const [, , ...args] = process.argv;
 const { stdin, stdout, stderr } = process;
@@ -1816,6 +1818,7 @@ webproxy.proxyOptions = {
 	developmentMode: false,
 	nativeAutomation: false
 };
+
 webproxy._registerServiceRoutes(false);
 
 class webproxysession extends hammerhead.Session {
@@ -1915,76 +1918,6 @@ io.on("connection", (socket) => {
 		sockets.delete(socketId);
 	});
 
-	socket.on("ns", (options) => {
-		if (endSession != null || options == null || typeof options !== "object") {
-			socket.disconnect(true);
-			return;
-		}
-
-		const { width, height, touch } = options;
-		if (typeof width !== "number" || typeof height !== "number" || typeof touch !== "boolean") {
-			socket.disconnect(true);
-			return;
-		}
-
-		const landscape = width > height;
-		const dataDir = "./local/sessions/" + Date.now().toString(16);
-
-		fs.cp("./local/chrome/data", dataDir, {
-			force: true,
-			recursive: true,
-			errorOnExist: true,
-			preserveTimestamps: true
-		}, (err) => {
-			if (err != null) {
-				console.error("Failed to initialize session data directory: ", err);
-				return;
-			}
-
-			const thread = new worker.Worker(Path.join(import.meta.dirname, "worker.unbl.js"), {
-				name: "Handler",
-				stdin: false,
-				stdout: false,
-				stderr: false,
-				workerData: {
-					touch: touch,
-					width: Math.max(Math.min(width, landscape ? 1280 : 720), 300),
-					height: Math.max(Math.min(height, landscape ? 720 : 1280), 300),
-					dataDir: dataDir,
-					landscape: landscape
-				}
-			});
-			const callback = (...args: any[]) => {
-				thread.postMessage(args);
-			};
-			const es = endSession = () => {
-				endSession = null;
-				socket.offAny(callback);
-				thread.removeAllListeners();
-				thread.postMessage(["stop"]);
-			};
-	
-			socket.onAny(callback);
-	
-			thread.on("message", (args: [string, ...any]) => {
-				socket.emit(...args);
-			});
-			thread.on("error", (err) => {
-				console.error("Worker Error: ", err);
-				if (endSession === es) {
-					endSession = null;
-					socket.offAny(callback);
-					thread.removeAllListeners();
-				}
-			});
-			thread.on("exit", () => {
-				if (endSession === es) {
-					socket.offAny(callback);
-					thread.removeAllListeners();
-				}
-			});
-		});
-	});
 	socket.on("login", (token) => {
 		if (typeof token !== "string" || token.length !== 2048) {
 			socket.disconnect(true);
