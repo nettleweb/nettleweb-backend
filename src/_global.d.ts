@@ -74,8 +74,8 @@ declare global {
 
 		// misc operations
 		count = 14,
+		store = 42,
 		tunnel = 41,
-		getCount = 15,
 		ytsearch = 40,
 		uploadGame = 13,
 		editGameInfo = 23

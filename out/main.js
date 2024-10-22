@@ -11,10 +11,7 @@ import { Server } from "socket.io";
 import { getLlama } from "node-llama-cpp";
 import { ClassicLevel } from "classic-level";
 import hammerhead from "testcafe-hammerhead";
-function unsafeHeaders(headers) {
-    if (!(headers["user-agent"] || "").startsWith("Mozilla/5.0 "))
-        return true;
-    const ip = headers["cf-connecting-ipv6"] || headers["cf-connecting-ip"];
+function unsafeIP(ip) {
     if (typeof ip !== "string" || ip.length < 2)
         return true;
     if (ip.indexOf(".", 1) > 1) { // ipv4
@@ -30,7 +27,7 @@ function unsafeHeaders(headers) {
             }
         }
     }
-    else {
+    else { // ipv6
         const parts = ip.split(":", 8);
         {
             const i = parts.indexOf("");
@@ -58,6 +55,11 @@ function unsafeHeaders(headers) {
     }
     return false;
 }
+function unsafeHeaders(headers) {
+    if (!(headers["user-agent"] || "").startsWith("Mozilla/5.0 ", 0))
+        return true;
+    return unsafeIP(headers["cf-connecting-ipv6"] || headers["cf-connecting-ip"]);
+}
 function handleRequest(req, res) {
     const method = req.method;
     const headers = req.headers;
@@ -69,16 +71,7 @@ function handleRequest(req, res) {
         return;
     }
     if (host === "giigle.cf" || host === "giigle.cf:443") {
-        const sock = req.socket;
-        const addr = sock.address();
-        if ("address" in addr) {
-            headers["cf-connecting-ip"] = addr.address;
-            if (!unsafeHeaders(headers)) {
-                webproxy._onRequest(req, res, webproxyinfo);
-                return;
-            }
-        }
-        sock.end("Forbidden", "utf-8");
+        webproxy._onRequest(req, res, webproxyinfo);
         return;
     }
     switch (method) {
@@ -899,11 +892,17 @@ async function handleRequestMessages(chId, bef, aft) {
     }
     return messages;
 }
+function handleRequestChannels() {
+    return config.channels;
+}
 function handleCount(id) {
     if (typeof id !== "number" || !Number.isSafeInteger(id) || id < 1640995200000 || id > Date.now())
         throw new Error("Invalid entry ID");
     id = id.toString(36);
     count[id] = (count[id] || 0) + 1;
+}
+function handleStore() {
+    return JSON.parse(fs.readFileSync("./local/store.json", "utf-8"), void 0);
 }
 function handleTunnel(url, mode) {
     if (typeof url !== "string" || !url.startsWith("http") || url.length > 2048)
@@ -912,12 +911,6 @@ function handleTunnel(url, mode) {
         return "https://relay.unbioctium.com/?q=" + encodeURIComponent(url);
     else
         return webproxy.openSession(url, new webproxysession());
-}
-function handleGetCount() {
-    return count;
-}
-function handleRequestChannels() {
-    return config.channels;
 }
 async function handleYtSearch(q, page) {
     if (typeof q !== "string" || q.length > 100)
@@ -1079,10 +1072,10 @@ async function handleFetch(path, data) {
             return handleRequestChannels();
         case 14 /* SIOPath.count */:
             return handleCount(data);
+        case 42 /* SIOPath.store */:
+            return handleStore();
         case 41 /* SIOPath.tunnel */:
             return handleTunnel(data[0], data[1]);
-        case 15 /* SIOPath.getCount */:
-            return handleGetCount();
         case 40 /* SIOPath.ytsearch */:
             return await handleYtSearch(data[0], data[1]);
         case 13 /* SIOPath.uploadGame */:
@@ -1118,42 +1111,6 @@ async function handleSignal(signal) {
         await llama.dispose();
         process.exit(0);
     }
-}
-function requestCB(req, res) {
-    try {
-        handleRequest(req, res);
-    }
-    catch (err) {
-        console.error(err);
-        res.writeHead(500, "", { "Content-Type": "text/plain" });
-        res.end("500 Internal Server Error", "utf-8");
-    }
-}
-function upgradeCB(req, socket, head) {
-    const path = req.url;
-    const host = req.headers.host;
-    if (path == null || host == null || path[0] !== "/") {
-        socket.end("Bad Request", "utf-8");
-        return;
-    }
-    switch (host) {
-        case "giigle.cf":
-        case "giigle.cf:443":
-            webproxy._onUpgradeRequest(req, socket, head, webproxyinfo);
-            break;
-        case "service.nettleweb.com":
-        case "__api__0.unbioctium.com":
-        case "xn--__-api__-vw3k4a7bm.unbioctium.com":
-            if (!path.startsWith("/webapi/"))
-                socket.end("Forbidden", "utf-8");
-            break;
-        default:
-            socket.end("Invalid Host", "utf-8");
-            break;
-    }
-}
-function errorCB(err) {
-    console.error(err);
 }
 ////////////////////////////////////////////////////////////
 // INIT
@@ -1215,9 +1172,9 @@ for (const arg of args) {
 }
 const count = JSON.parse(fs.readFileSync("./local/count.txt", "utf-8"));
 const config = Object.freeze(Object.setPrototypeOf(JSON.parse(fs.readFileSync("./local/config.json", "utf-8")), null));
-const gameList = Object.freeze(Object.setPrototypeOf(JSON.parse(fs.readFileSync("./local/list_static.json", "utf-8")), null));
-const sockets = new Map();
 const favicon = fs.readFileSync("./res/favicon.ico");
+const sockets = new Map();
+const gameList = Object.freeze(JSON.parse(fs.readFileSync("./local/list_static.json", "utf-8")));
 const userRegex = /^[\-a-z0-9]+$/;
 const emailRegex = /(?:[a-z0-9!#$%&'*+/=?^_`{|}~-]+(?:\.[a-z0-9!#$%&'*+/=?^_`{|}~-]+)*|"(?:[\x01-\x08\x0b\x0c\x0e-\x1f\x21\x23-\x5b\x5d-\x7f]|\\[\x01-\x09\x0b\x0c\x0e-\x7f])*")@(?:(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z0-9](?:[a-z0-9-]*[a-z0-9])?|\[(?:(?:(2(5[0-5]|[0-4][0-9])|1[0-9][0-9]|[1-9]?[0-9]))\.){3}(?:(2(5[0-5]|[0-4][0-9])|1[0-9][0-9]|[1-9]?[0-9])|[a-z0-9-]*[a-z0-9]:(?:[\x01-\x08\x0b\x0c\x0e-\x1f\x21-\x5a\x53-\x7f]|\\[\x01-\x09\x0b\x0c\x0e-\x7f])+)\])/;
 const defaultAvatar = fs.readFileSync("./res/user.png");
@@ -1561,9 +1518,46 @@ const httpServer = https.createServer({
     maxHeaderSize: 32768,
     requestTimeout: 15000,
 }, void 0);
-httpServer.on("request", requestCB);
-httpServer.on("upgrade", upgradeCB);
-httpServer.on("error", errorCB);
+httpServer.on("secureConnection", (sock) => {
+    if (unsafeIP(sock.remoteAddress))
+        sock.end("Forbidden", "utf-8");
+});
+httpServer.on("request", (req, res) => {
+    try {
+        handleRequest(req, res);
+    }
+    catch (err) {
+        console.error("HTTP Request Handler Error: ", err);
+        res.writeHead(500, "", { "Content-Type": "text/plain" });
+        res.end("500 Internal Server Error", "utf-8");
+    }
+});
+httpServer.on("upgrade", (req, sock, head) => {
+    const path = req.url;
+    const host = req.headers.host;
+    if (path == null || host == null || path[0] !== "/") {
+        sock.end("Bad Request", "utf-8");
+        return;
+    }
+    switch (host) {
+        case "giigle.cf":
+        case "giigle.cf:443":
+            webproxy._onUpgradeRequest(req, sock, head, webproxyinfo);
+            break;
+        case "service.nettleweb.com":
+        case "__api__0.unbioctium.com":
+        case "xn--__-api__-vw3k4a7bm.unbioctium.com":
+            if (!path.startsWith("/webapi/"))
+                sock.end("Forbidden", "utf-8");
+            break;
+        default:
+            sock.end("Invalid Host", "utf-8");
+            break;
+    }
+});
+httpServer.on("error", (err) => {
+    console.error("HTTP Server Error: ", err);
+});
 httpServer.listen(443, "0.0.0.0", 255, () => {
     let address = httpServer.address() || "unknown address";
     if (typeof address !== "string")
@@ -1687,9 +1681,9 @@ io.on("connection", (socket) => {
         const signal = controller.signal;
         endSession = () => controller.abort();
         await gpuLock;
-        gpuLock.lock();
         if (signal.aborted)
             return;
+        gpuLock.lock();
         let context;
         let sequence;
         try {
