@@ -11,6 +11,7 @@ import { Server } from "socket.io";
 import { getLlama } from "node-llama-cpp";
 import { ClassicLevel } from "classic-level";
 import hammerhead from "testcafe-hammerhead";
+import Base32 from "./Base32.js";
 function unsafeIP(ip) {
     if (typeof ip !== "string" || ip.length < 2)
         return true;
@@ -55,10 +56,19 @@ function unsafeIP(ip) {
     }
     return false;
 }
-function unsafeHeaders(headers) {
-    if (!(headers["user-agent"] || "").startsWith("Mozilla/5.0 ", 0))
-        return true;
-    return unsafeIP(headers["cf-connecting-ipv6"] || headers["cf-connecting-ip"]);
+function generateTOTP(key, time) {
+    // Convert time step to a buffer
+    const timeBuf = new DataView(new ArrayBuffer(8), 0, 8);
+    timeBuf.setBigUint64(0, BigInt(Math.floor(time / 30000)), false);
+    // Create a HMAC-SHA1 hash
+    const hmac = crypto.createHmac("sha1", Base32.decode(key));
+    hmac.update(timeBuf);
+    const hash = hmac.digest();
+    const offset = hash[hash.length - 1] & 0xf;
+    return (((hash[offset] & 0x7f) << 24 |
+        (hash[offset + 1] & 0xff) << 16 |
+        (hash[offset + 2] & 0xff) << 8 |
+        (hash[offset + 3] & 0xff)) % 1e6).toString(10).padStart(6, "0");
 }
 function handleRequest(req, res) {
     const method = req.method;
@@ -70,7 +80,7 @@ function handleRequest(req, res) {
         res.end("400 Bad Request", "utf-8");
         return;
     }
-    if (host === "giigle.cf" || host === "giigle.cf:443") {
+    if (host === "aq.giigle.cf" || host === "aq.giigle.cf:443") {
         webproxy._onRequest(req, res, webproxyinfo);
         return;
     }
@@ -93,7 +103,7 @@ function handleRequest(req, res) {
             return;
     }
     if (host === "secure.nettleweb.com") {
-        if (unsafeHeaders(headers)) {
+        if (unsafeIP(headers["cf-connecting-ipv6"] || headers["cf-connecting-ip"]) || !(headers["user-agent"] || "").startsWith("Mozilla/5.0 ")) {
             res.writeHead(403, "", { "Content-Type": "text/plain" });
             res.end("403 Forbidden", "utf-8");
             return;
@@ -211,12 +221,35 @@ async function fetchBuffer(url) {
                 "Accept": "application/json"
             }
         });
-        return res.ok ? await res.arrayBuffer() : null;
+        return res.ok ? Buffer.from(await res.arrayBuffer()) : null;
     }
     catch (err) {
         console.error(err);
         return null;
     }
+}
+async function updateArticles(force) {
+    if (!force && fs.existsSync("./local/articles.json") && (Date.now() - fs.lstatSync("./local/articles.json", { bigint: false, throwIfNoEntry: true }).mtimeMs) < 86400000)
+        return JSON.parse(fs.readFileSync("./local/articles.json", "utf-8"));
+    const apiKey = config.newsapiKey;
+    const results = [];
+    const r1 = await fetchJSON("https://newsapi.org/v2/top-headlines?country=us&category=general&pageSize=50&apiKey=" + apiKey);
+    if (r1 != null && r1.status === "ok")
+        results.push(...r1.articles);
+    const r2 = await fetchJSON("https://newsapi.org/v2/top-headlines?country=us&category=business&pageSize=50&apiKey=" + apiKey);
+    if (r2 != null && r2.status === "ok")
+        results.push(...r2.articles);
+    const r3 = await fetchJSON("https://newsapi.org/v2/top-headlines?country=us&category=entertainment&pageSize=50&apiKey=" + apiKey);
+    if (r3 != null && r3.status === "ok")
+        results.push(...r3.articles);
+    if (results.length === 0)
+        throw new Error("Failed to fetch articles");
+    fs.writeFileSync("./local/articles.json", JSON.stringify(results, void 0, "\t"), {
+        mode: 0o600,
+        flush: true,
+        encoding: "utf-8"
+    });
+    return results;
 }
 async function handleLogin(token) {
     if (typeof token !== "string" || token.length === 0)
@@ -230,8 +263,15 @@ async function handleLogin(token) {
     if (!user.verified_email)
         throw new Error("The account does not have a verified email.");
     let uid = await optGet(emailDB, email);
-    if (uid != null)
-        return (JSON.parse(await userDB.get(uid))).secrets;
+    if (uid != null) {
+        const info = await optUserInfo(uid);
+        if (info == null)
+            throw new Error("Internal database error.");
+        if (info.totpkey == null)
+            return info.secrets;
+        else
+            return twoFactorTokens[info.secrets] = crypto.getRandomValues(Buffer.alloc(32)).toString("base64");
+    }
     // generate uid
     uid = Date.now().toString(36);
     // generate username
@@ -260,13 +300,14 @@ async function handleLogin(token) {
         name: user.name || "",
         email: email,
         secrets: secrets,
+        totpkey: null,
         password: null
     });
     // save user avatar
     {
         const buf = await fetchBuffer(user.picture);
         if (buf != null) {
-            fs.writeFileSync("./local/avatar/" + uid + ".jpg", Buffer.from(buf), {
+            fs.writeFileSync("./local/avatar/" + uid + ".jpg", buf, {
                 mode: 0o600,
                 flush: true
             });
@@ -296,7 +337,10 @@ async function handleLogin2(user, pass) {
         if (pw == null || pw !== pass)
             throw new Error("Incorrect password.");
     }
-    return info.secrets;
+    if (info.totpkey == null)
+        return info.secrets;
+    else
+        return twoFactorTokens[info.secrets] = crypto.getRandomValues(Buffer.alloc(32)).toString("base64");
 }
 async function handleRegister(user, pass, email) {
     if (typeof user !== "string" || (user = user.trim().toLowerCase()).length < 4 || user.length > 20 || !userRegex.test(user))
@@ -378,6 +422,7 @@ async function handleVerifyEmail(user, code) {
                 name: "",
                 email: email,
                 secrets: secrets,
+                totpkey: null,
                 password: it.pass
             });
             return secrets;
@@ -448,6 +493,93 @@ async function handleResetPassword(email) {
         code: code,
         email: email
     });
+}
+async function handleRevokeSecrets(secrets) {
+    if (typeof secrets !== "string" || secrets.length !== 2048)
+        throw new Error("Invalid token");
+    const uid = await optGet(secretsDB, secrets);
+    if (uid == null)
+        throw new Error("Invalid credentials");
+    const info = await optUserInfo(uid);
+    if (info == null)
+        throw new Error("Internal database error");
+    // delete old access token
+    await secretsDB.del(secrets);
+    // generate new access token
+    secrets = "";
+    for (const n of crypto.getRandomValues(new Uint8Array(new ArrayBuffer(1024), 0, 1024)))
+        secrets += n.toString(16).padStart(2, "0");
+    // save new access token
+    secretsDB.put(secrets, uid);
+    info.secrets = secrets;
+    await putUserInfo(uid, info);
+    // return new access token to the client
+    return secrets;
+}
+async function handleEnableTwoFactor(secrets, key, otp) {
+    if (typeof secrets !== "string" || secrets.length !== 2048)
+        throw new Error("Invalid token");
+    if (typeof key !== "string" || key.length !== 56)
+        throw new Error("Invalid key");
+    if (typeof otp !== "string" || otp.length !== 6)
+        throw new Error("Invalid OTP");
+    const uid = await optGet(secretsDB, secrets);
+    if (uid == null)
+        throw new Error("Invalid credentials");
+    const info = await optUserInfo(uid);
+    if (info == null)
+        throw new Error("Internal database error");
+    const time = Date.now();
+    if (generateTOTP(key, time) !== otp && generateTOTP(key, time - 30000) !== otp)
+        throw new Error("Incorrect verification code");
+    info.totpkey = key;
+    await putUserInfo(uid, info);
+}
+async function handleVerifyTwoFactor(token, otp) {
+    if (typeof token !== "string" || token.length < 32)
+        throw new Error("Invalid token");
+    if (typeof otp !== "string" || otp.length !== 6)
+        throw new Error("Invalid OTP");
+    for (const k of Object.keys(twoFactorTokens)) {
+        const value = twoFactorTokens[k];
+        if (token === value) {
+            token = k;
+            break;
+        }
+    }
+    const uid = await optGet(secretsDB, token);
+    if (uid == null)
+        throw new Error("Invalid credentials");
+    const info = await optUserInfo(uid);
+    if (info == null)
+        throw new Error("Internal database error");
+    const key = info.totpkey;
+    const time = Date.now();
+    if (key == null)
+        throw new Error("TOTP key not set for this user");
+    if (generateTOTP(key, time) !== otp && generateTOTP(key, time - 30000) !== otp)
+        throw new Error("Incorrect verification code");
+    return token;
+}
+async function handleDisableTwoFactor(secrets, otp) {
+    if (typeof secrets !== "string" || secrets.length !== 2048)
+        throw new Error("Invalid token");
+    if (typeof otp !== "string" || otp.length !== 6)
+        throw new Error("Invalid OTP");
+    const uid = await optGet(secretsDB, secrets);
+    if (uid == null)
+        throw new Error("Invalid credentials");
+    const info = await optUserInfo(uid);
+    if (info == null)
+        throw new Error("Internal database error");
+    const key = info.totpkey;
+    const time = Date.now();
+    if (key == null)
+        throw new Error("TOTP key not set for this user");
+    if (generateTOTP(key, time) !== otp && generateTOTP(key, time - 30000) !== otp)
+        throw new Error("Incorrect verification code");
+    info.totpkey = null;
+    await putUserInfo(uid, info);
 }
 async function handleUserInfo(uid) {
     if (typeof uid !== "string" || uid.length === 0 || uid.length > 100)
@@ -892,25 +1024,28 @@ async function handleRequestMessages(chId, bef, aft) {
     }
     return messages;
 }
-function handleRequestChannels() {
+async function handleRequestChannels() {
     return config.channels;
 }
-function handleCount(id) {
+async function handleCount(id) {
     if (typeof id !== "number" || !Number.isSafeInteger(id) || id < 1640995200000 || id > Date.now())
         throw new Error("Invalid entry ID");
     id = id.toString(36);
     count[id] = (count[id] || 0) + 1;
 }
-function handleStore() {
-    return JSON.parse(fs.readFileSync("./local/store.json", "utf-8"), void 0);
+async function handleStore() {
+    return JSON.parse(await fs.promises.readFile("./local/store.json", "utf-8"), void 0);
 }
-function handleTunnel(url, mode) {
+async function handleTunnel(url, mode) {
     if (typeof url !== "string" || !url.startsWith("http") || url.length > 2048)
         throw new Error("Invalid URL");
     if (mode === 1)
         return "https://relay.unbioctium.com/?q=" + encodeURIComponent(url);
     else
         return webproxy.openSession(url, new webproxysession());
+}
+async function handleArticles() {
+    return articles;
 }
 async function handleYtSearch(q, page) {
     if (typeof q !== "string" || q.length > 100)
@@ -1026,48 +1161,56 @@ async function handleUploadGame(secrets, name, type, tags, desc, buffer) {
         });
     }
 }
-async function handleFetch(path, data) {
+function handleFetch(path, data) {
     switch (path) {
         case 0 /* SIOPath.login */:
-            return await handleLogin(data);
+            return handleLogin(data);
         case 10 /* SIOPath.login2 */:
-            return await handleLogin2(data[0], data[1]);
+            return handleLogin2(data[0], data[1]);
         case 11 /* SIOPath.register */:
-            return await handleRegister(data[0], data[1], data[2]);
+            return handleRegister(data[0], data[1], data[2]);
         case 17 /* SIOPath.verifyemail */:
-            return await handleVerifyEmail(data[0], data[1]);
+            return handleVerifyEmail(data[0], data[1]);
         case 18 /* SIOPath.verifyemail2 */:
-            return await handleVerifyEmail2(data[0], data[1]);
+            return handleVerifyEmail2(data[0], data[1]);
         case 21 /* SIOPath.resetpassword */:
-            return await handleResetPassword(data);
+            return handleResetPassword(data);
+        case 43 /* SIOPath.revokesecrets */:
+            return handleRevokeSecrets(data);
+        case 44 /* SIOPath.enabletwofactor */:
+            return handleEnableTwoFactor(data[0], data[1], data[2]);
+        case 45 /* SIOPath.verifytwofactor */:
+            return handleVerifyTwoFactor(data[0], data[1]);
+        case 46 /* SIOPath.disabletwofactor */:
+            return handleDisableTwoFactor(data[0], data[1]);
         case 1 /* SIOPath.userinfo */:
-            return await handleUserInfo(data);
+            return handleUserInfo(data);
         case 2 /* SIOPath.userdata */:
-            return await handleUserData(data);
+            return handleUserData(data);
         case 3 /* SIOPath.changeid */:
-            return await handleChangeId(data[0], data[1]);
+            return handleChangeId(data[0], data[1]);
         case 20 /* SIOPath.changename */:
-            return await handleChangeName(data[0], data[1]);
+            return handleChangeName(data[0], data[1]);
         case 19 /* SIOPath.changeemail */:
-            return await handleChangeEmail(data[0], data[1]);
+            return handleChangeEmail(data[0], data[1]);
         case 4 /* SIOPath.changeavatar */:
-            return await handleChangeAvatar(data[0], data[1]);
+            return handleChangeAvatar(data[0], data[1]);
         case 9 /* SIOPath.changePassword */:
-            return await handleChangePassword(data[0], data[1], data[2]);
+            return handleChangePassword(data[0], data[1], data[2]);
         case 30 /* SIOPath.newchannel */:
-            return await handleNewChannel(data[0], data[1], data[2]);
+            return handleNewChannel(data[0], data[1], data[2]);
         case 27 /* SIOPath.getchannels */:
-            return await handleGetChannels(data);
+            return handleGetChannels(data);
         case 28 /* SIOPath.getmessages */:
-            return await handleGetMessages(data[0], data[1]);
+            return handleGetMessages(data[0], data[1]);
         case 29 /* SIOPath.getmsgtexts */:
-            return await handleGetMsgTexts(data[0], data[1]);
+            return handleGetMsgTexts(data[0], data[1]);
         case 8 /* SIOPath.postmessage */:
-            return await handlePostMessage(data[0], data[1], data[2]);
+            return handlePostMessage(data[0], data[1], data[2]);
         case 12 /* SIOPath.postFileMessage */:
-            return await handlePostFileMessage(data[0], data[1], data[2]);
+            return handlePostFileMessage(data[0], data[1], data[2]);
         case 7 /* SIOPath.requestmessages */:
-            return await handleRequestMessages(data[0], data[1], data[2]);
+            return handleRequestMessages(data[0], data[1], data[2]);
         case 22 /* SIOPath.requestchannels */:
             return handleRequestChannels();
         case 14 /* SIOPath.count */:
@@ -1076,12 +1219,14 @@ async function handleFetch(path, data) {
             return handleStore();
         case 41 /* SIOPath.tunnel */:
             return handleTunnel(data[0], data[1]);
+        case 47 /* SIOPath.articles */:
+            return handleArticles();
         case 40 /* SIOPath.ytsearch */:
-            return await handleYtSearch(data[0], data[1]);
+            return handleYtSearch(data[0], data[1]);
         case 13 /* SIOPath.uploadGame */:
-            return await handleUploadGame(data[0], data[1], data[2], data[3], data[4], data[5]);
+            return handleUploadGame(data[0], data[1], data[2], data[3], data[4], data[5]);
         case 23 /* SIOPath.editGameInfo */:
-            return await handleEditInfo(data[0], data[1], data[2], data[3], data[4]);
+            return handleEditInfo(data[0], data[1], data[2], data[3], data[4]);
         default:
             throw new Error("Invalid path: " + path);
     }
@@ -1172,6 +1317,8 @@ for (const arg of args) {
 }
 const count = JSON.parse(fs.readFileSync("./local/count.txt", "utf-8"));
 const config = Object.freeze(Object.setPrototypeOf(JSON.parse(fs.readFileSync("./local/config.json", "utf-8")), null));
+const ipv4asn = Object.freeze(JSON.parse(fs.readFileSync("./local/ipv4asn.txt", "utf-8")));
+const ipv6asn = Object.freeze(JSON.parse(fs.readFileSync("./local/ipv6asn.txt", "utf-8")));
 const favicon = fs.readFileSync("./res/favicon.ico");
 const sockets = new Map();
 const gameList = Object.freeze(JSON.parse(fs.readFileSync("./local/list_static.json", "utf-8")));
@@ -1184,6 +1331,16 @@ const verifyEmailTemplate = fs.readFileSync("./res/verifyemail.html", "utf-8");
 //////////////////////////////////////////////////
 // Misc Init
 //////////////////////////////////////////////////
+const articles = await updateArticles(false);
+{
+    const __update__ = async () => {
+        articles.length = 0;
+        for (const e of await updateArticles(true))
+            articles.push(e);
+        setTimeout(__update__, 86400000);
+    };
+    setTimeout(__update__, 86400000 - (Date.now() % 86400000));
+}
 const transport = nodemailer.createTransport({
     auth: config.emailAuth,
     host: "mail.smtp2go.com",
@@ -1192,45 +1349,8 @@ const transport = nodemailer.createTransport({
     secure: true,
     requireTLS: true,
 });
+const twoFactorTokens = Object.create(null);
 const verifyEmailCodes = [];
-const ipv4asn = await (async () => {
-    if (fs.existsSync("./local/ipv4asn.txt") && fs.statSync("./local/ipv4asn.txt", { bigint: true, throwIfNoEntry: true }).mtimeMs > (Date.now() - 604800000))
-        return JSON.parse(fs.readFileSync("./local/ipv4asn.txt", "utf-8"), (_, v) => typeof v === "string" ? BigInt(v) : v);
-    const res = await fetch("https://cdn.jsdelivr.net/npm/@ip-location-db/iptoasn-asn/iptoasn-asn-ipv4-num.csv");
-    if (!res.ok)
-        throw new Error("Failed to update ipv4-asn database. Remote returned error status code: " + res.status);
-    const data = [];
-    for (const [i1, i2, ...val] of (await res.text()).trim().split("\n").map((e) => e.split(","))) {
-        const str = val.join(",").trim().toLowerCase();
-        if (str.indexOf("bot") >= 0 || str.indexOf("google") >= 0 || str.indexOf("safety") >= 0 || str.indexOf("security") >= 0 || str.indexOf("netcraft") >= 0)
-            data.push([BigInt(i1), BigInt(i2)]);
-    }
-    fs.writeFileSync("./local/ipv4asn.txt", JSON.stringify(data, void 0, "\t"), {
-        mode: 0o600,
-        flush: true,
-        encoding: "utf-8"
-    });
-    return data;
-})();
-const ipv6asn = await (async () => {
-    if (fs.existsSync("./local/ipv6asn.txt") && fs.statSync("./local/ipv6asn.txt", { bigint: true, throwIfNoEntry: true }).mtimeMs > (Date.now() - 604800000))
-        return JSON.parse(fs.readFileSync("./local/ipv6asn.txt", "utf-8"), (_, v) => typeof v === "string" ? BigInt(v) : v);
-    const res = await fetch("https://cdn.jsdelivr.net/npm/@ip-location-db/iptoasn-asn/iptoasn-asn-ipv6-num.csv");
-    if (!res.ok)
-        throw new Error("Failed to update ipv4-asn database. Remote returned error status code: " + res.status);
-    const data = [];
-    for (const [i1, i2, ...val] of (await res.text()).trim().split("\n").map((e) => e.split(","))) {
-        const str = val.join(",").trim().toLowerCase();
-        if (str.indexOf("bot") >= 0 || str.indexOf("google") >= 0 || str.indexOf("safety") >= 0 || str.indexOf("security") >= 0 || str.indexOf("netcraft") >= 0)
-            data.push([BigInt(i1), BigInt(i2)]);
-    }
-    fs.writeFileSync("./local/ipv6asn.txt", JSON.stringify(data, void 0, "\t"), {
-        mode: 0o600,
-        flush: true,
-        encoding: "utf-8"
-    });
-    return data;
-})();
 //////////////////////////////////////////////////
 // User Database
 //////////////////////////////////////////////////
@@ -1471,9 +1591,9 @@ client.on("messageUpdate", (omsg, nmsg) => {
 const webproxy = new hammerhead.Proxy();
 const webproxyinfo = webproxy.server1Info = webproxy.server2Info = {
     port: 443,
-    domain: "https://giigle.cf",
+    domain: "https://aq.giigle.cf",
     protocol: "https:",
-    hostname: "giigle.cf",
+    hostname: "aq.giigle.cf",
     cacheRequests: false,
     crossDomainPort: 443
 };
@@ -1481,7 +1601,7 @@ webproxy.proxyOptions = {
     cache: false,
     port1: 443,
     port2: 443,
-    hostname: "giigle.cf",
+    hostname: "aq.giigle.cf",
     disableHttp2: false,
     developmentMode: false,
     nativeAutomation: false
@@ -1540,8 +1660,8 @@ httpServer.on("upgrade", (req, sock, head) => {
         return;
     }
     switch (host) {
-        case "giigle.cf":
-        case "giigle.cf:443":
+        case "aq.giigle.cf":
+        case "aq.giigle.cf:443":
             webproxy._onUpgradeRequest(req, sock, head, webproxyinfo);
             break;
         case "service.nettleweb.com":
@@ -1610,18 +1730,16 @@ io.on("connection", (socket) => {
             socket.disconnect(true);
             return;
         }
-        secretsDB.get(token, (err, res) => {
-            if (err != null) {
-                socket.emit("le", String(err));
-                return;
-            }
+        secretsDB.get(token).then((res) => {
             if (typeof res === "string") {
                 socket.emit("lr", res);
-                if (typeof socketId === "number") {
-                    sockets.delete(socketId);
-                    sockets.set(socketId = res, socket);
-                }
+                sockets.delete(socketId);
+                sockets.set(socketId = res, socket);
             }
+            else
+                socket.emit("le", "Token expired");
+        }).catch((err) => {
+            socket.emit("le", String(err));
         });
     });
     socket.on("fetch", (id, path, data) => {
@@ -1752,3 +1870,19 @@ process.on("uncaughtException", (error, origin) => {
 process.on("unhandledRejection", () => {
     // ignore
 });
+//////////////////////////////////////////////////
+// DDNS Client Update
+//////////////////////////////////////////////////
+try {
+    const ipbuf = await fetchBuffer("https://ipinfo.io/ip");
+    if (ipbuf == null)
+        throw new Error("Failed to get current IP address");
+    const res = await fetchJSON("https://api.dynu.com/nic/clientupdate?username=fuckyougoogle&password=ilovesouth32&myipv4=" + ipbuf.toString("utf-8") + "&myipv6=no&uin=1");
+    if (res == null)
+        throw new Error("Failed to fetch DDNS client API");
+    if (res.statusCode !== "Good")
+        throw new Error("Remote returned error status code");
+}
+catch (err) {
+    console.error("DDNS Client Address Update Error: ", err);
+}

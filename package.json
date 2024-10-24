@@ -24,7 +24,7 @@
 		"url": "git+https://github.com/whitespider-dev/whitespider-backend.git"
 	},
 	"dependencies": {
-		"classic-level": "^1.4.1",
+		"classic-level": "^2.0.0",
 		"discord.js": "^14.16.3",
 		"node-llama-cpp": "^3.0.0-beta.46",
 		"nodemailer": "^6.9.15",
@@ -33,10 +33,11 @@
 	},
 	"devDependencies": {
 		"@types/nodemailer": "^6.4.16",
-		"typescript": "^5.6.2"
+		"typescript": "^5.6.3"
 	},
 	"scripts": {
 		"build": "./scripts/build.sh",
-		"start": "./scripts/start.sh"
+		"start": "./scripts/start.sh",
+		"updateasn": "./scripts/updateasn.js"
 	}
 }

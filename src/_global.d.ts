@@ -26,6 +26,7 @@ declare global {
 		readonly name: string;
 		readonly email: string;
 		readonly secrets: string;
+		readonly totpkey: string | null;
 		readonly password: string | null;
 	}
 
@@ -52,6 +53,10 @@ declare global {
 		verifyemail = 17,
 		verifyemail2 = 18,
 		resetpassword = 21,
+		revokesecrets = 43,
+		enabletwofactor = 44,
+		verifytwofactor = 45,
+		disabletwofactor = 46,
 		userinfo = 1,
 		userdata = 2,
 		changeid = 3,
@@ -76,6 +81,7 @@ declare global {
 		count = 14,
 		store = 42,
 		tunnel = 41,
+		articles = 47,
 		ytsearch = 40,
 		uploadGame = 13,
 		editGameInfo = 23
