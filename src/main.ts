@@ -98,9 +98,17 @@ function handleRequest(req: http.IncomingMessage, res: http.ServerResponse) {
 		return;
 	}
 
-	if (host === "aq.giigle.cf" || host === "aq.giigle.cf:443") {
-		webproxy._onRequest(req, res, webproxyinfo);
-		return;
+	switch (host) {
+		case "api.catfish.gq":
+		case "api.catfish.gq:443":
+			webproxy._onRequest(req, res, webproxyinfo);
+			return;
+		case "service.nettleweb.com":
+		case "xn--__-api__-vw3k4a7bm.unbioctium.com":
+			io.engine.handleRequest(req as any, res);
+			return;
+		default:
+			break;
 	}
 
 	switch (method) {
@@ -131,6 +139,124 @@ function handleRequest(req: http.IncomingMessage, res: http.ServerResponse) {
 
 		const url = new URL(rawPath, "https://nettleweb.com/");
 		switch (url.pathname) {
+			case "/pay.xml":
+				{
+					const a1 = (url.searchParams.get("a1") || "").trim();
+					const a2 = (url.searchParams.get("a2") || "").trim();
+					const c = (url.searchParams.get("c") || "").trim();
+					const r = (url.searchParams.get("r") || "").trim();
+					const n = (url.searchParams.get("n") || "").trim();
+					const i = url.searchParams.get("i") || "";
+					const u = url.searchParams.get("u") || "";
+
+					if (a1.length < 2 || c.length < 2 || r.length < 2 || n.length < 2 || i.length < 4 || u.length !== 2048) {
+						res.writeHead(400, "", { "Content-Type": "text/plain" });
+						res.end("400 Bad Request", "utf-8");
+						return;
+					}
+
+					(async () => {
+						const uid = await optGet(secretsDB, u);
+						if (uid == null)
+							throw new Error("Invalid credentials");
+
+						const time = Date.now();
+						const list = JSON.parse(fs.readFileSync("./local/store.json", "utf-8"));
+						const orders: Record<string, OrderInfo> = Object.create(null);
+						const address = a1 + ", " + a2 + ", " + c + ", " + r + ", " + n;
+
+						for (const e of i.split(";", 60)) {
+							for (const item of list.pros) {
+								const id = item.date.toString(36);
+								const user = item.user;
+
+								if (e === id && item.stock > 0) {
+									const order = (orders[user] ||= {
+										id: time.toString(36) + crypto.getRandomValues(Uint16Array.of(0))[0].toString(36),
+										pros: [],
+										date: time,
+										state: 0,
+										price: 0,
+										seller: user,
+										address: address
+									});
+
+									(order as any).price += item.price;
+									order.pros.push(id);
+									item.stock--;
+									break;
+								}
+							}
+						}
+						
+						let html: string = "<ul>";
+
+						for (const k of Object.keys(orders)) {
+							const order = orders[k];
+							const oid = order.id;
+
+							{
+								const info = await optUserInfo(k);
+								if (info == null)
+									throw new Error("Internal database error");
+
+								html += "<li><h4>Seller Information</h4><div>UID: " +  k + "</div><div>Name: " + info.name + "</div><div>Email: " + info.email + "</div><h4>Payment Description</h4><div>" + (info.payment || "This seller has not specified any payment methods. Please contact the seller manually via the email provided above to continue your purchase.") + "</div></li>";
+							}
+
+							await orderDB.put(oid, JSON.stringify(order, void 0, "\t"));
+
+							{
+								const data = (await optGet(sOrderDB, k) || "");
+								if (data.length > 0) {
+									const list = data.split(";");
+									list.unshift(oid);
+									await sOrderDB.put(k, list.join(";"));
+								} else await sOrderDB.put(k, oid);
+							}
+							{
+								const data = (await optGet(bOrderDB, uid) || "");
+								if (data.length > 0) {
+									const list = data.split(";");
+									list.unshift(oid);
+									await bOrderDB.put(uid, list.join(";"));
+								} else await bOrderDB.put(uid, oid);
+							}
+						}
+
+						fs.writeFileSync("./local/store.json", JSON.stringify(list, void 0, "\t"), {
+							mode: 0o600,
+							flush: true,
+							encoding: "utf-8"
+						});
+
+						res.writeHead(200, "", { "Content-Type": "application/xml" });
+						res.end(paymentTemplate.replace("$LIST", html + "</ul>"), "utf-8");
+					})().catch((err) => {
+						console.error("Order Payment Handler Error: ", err);
+						res.writeHead(500, "", { "Content-Type": "text/plain" });
+						res.end("500 Internal Server Error", "utf-8");
+					});
+				}
+				break;
+			case "/prev.jpg":
+				{
+					const id = url.searchParams.get("q");
+					if (id == null || id.length < 8 || id.length > 20) {
+						res.writeHead(400, "", { "Content-Type": "text/plain" });
+						res.end("400 Bad Request", "utf-8");
+						return;
+					}
+
+					const path = "./local/previews/" + id + ".jpg";
+					if (fs.existsSync(path)) {
+						res.writeHead(200, "", { "Content-Type": "image/jpeg" });
+						res.end(fs.readFileSync(path), "utf-8");
+					} else {
+						res.writeHead(404, "", { "Content-Type": "text/plain" });
+						res.end("404 Not Found", "utf-8");
+					}
+				}
+				break;
 			case "/reset":
 				{
 					const token = url.searchParams.get("token");
@@ -266,16 +392,28 @@ async function updateArticles(force: boolean): Promise<any[]> {
 	const results: any[] = [];
 
 	const r1 = await fetchJSON("https://newsapi.org/v2/top-headlines?country=us&category=general&pageSize=50&apiKey=" + apiKey);
-	if (r1 != null && r1.status === "ok")
-		results.push(...r1.articles);
+	if (r1 != null && r1.status === "ok") {
+		for (const e of r1.articles) {
+			if (e.title !== "[Removed]")
+				results.push(e);
+		}
+	}
 
 	const r2 = await fetchJSON("https://newsapi.org/v2/top-headlines?country=us&category=business&pageSize=50&apiKey=" + apiKey);
-	if (r2 != null && r2.status === "ok")
-		results.push(...r2.articles);
+	if (r2 != null && r2.status === "ok") {
+		for (const e of r2.articles) {
+			if (e.title !== "[Removed]")
+				results.push(e);
+		}
+	}
 
 	const r3 = await fetchJSON("https://newsapi.org/v2/top-headlines?country=us&category=entertainment&pageSize=50&apiKey=" + apiKey);
-	if (r3 != null && r3.status === "ok")
-		results.push(...r3.articles);
+	if (r3 != null && r3.status === "ok") {
+		for (const e of r3.articles) {
+			if (e.title !== "[Removed]")
+				results.push(e);
+		}
+	}
 
 	if (results.length === 0)
 		throw new Error("Failed to fetch articles");
@@ -346,6 +484,7 @@ async function handleLogin(token: string): Promise<any> {
 		name: user.name || "",
 		email: email,
 		secrets: secrets,
+		payment: null,
 		totpkey: null,
 		password: null
 	});
@@ -493,6 +632,7 @@ async function handleVerifyEmail(user: string, code: string): Promise<string> {
 				name: "",
 				email: email,
 				secrets: secrets,
+				payment: null,
 				totpkey: null,
 				password: it.pass
 			});
@@ -737,7 +877,8 @@ async function handleUserData(secrets: string): Promise<any> {
 		vip: info.vip,
 		name: info.name,
 		email: info.email,
-		avatar: fs.existsSync(avatar) ? await fs.promises.readFile(avatar) : defaultAvatar
+		avatar: fs.existsSync(avatar) ? await fs.promises.readFile(avatar) : defaultAvatar,
+		payment: info.payment
 	};
 }
 
@@ -1239,6 +1380,225 @@ async function handleRequestChannels(): Promise<any> {
 	return config.channels;
 }
 
+async function handleStore(): Promise<any> {
+	return JSON.parse(await fs.promises.readFile("./local/store.json", "utf-8"), void 0);
+}
+
+async function handleAddProduct(secrets: string, name: string, tags: string, desc: string, prev: (Buffer | string)[], stock: number, price: number): Promise<void> {
+	if (typeof secrets !== "string" || secrets.length !== 2048)
+		throw new Error("Invalid token");
+	if (typeof name !== "string" || (name = name.trim()).length < 1 || name.length > 256)
+		throw new Error("Invalid item name");
+	if (typeof tags !== "string" || (tags = tags.toLowerCase().trim()).length > 300)
+		throw new Error("Invalid item labels");
+	if (typeof desc !== "string" || (desc = desc.trim()).length > 5000)
+		throw new Error("Invalid item description");
+	if (!Array.isArray(prev) || prev.length < 1 || prev.length > 10)
+		throw new Error("Invalid item preview");
+	if (typeof stock !== "number" || stock < 1 || stock > 99999)
+		throw new Error("Invalid item stock");
+	if (typeof price !== "number" || price < 0.01 || price > 999.99)
+		throw new Error("Invalid item price");
+
+	const uid = await optGet(secretsDB, secrets);
+	if (uid == null)
+		throw new Error("Invalid credentials");
+
+	const { cats, pros } = JSON.parse(fs.readFileSync("./local/store.json", "utf-8"));
+
+	for (const tag of tags.split(",", 30)) {
+		if (cats.indexOf(tag, 0) < 0)
+			cats.push(tag);
+	}
+
+	const time = Date.now();
+	const proid = time.toString(10);
+
+	for (let i = 0; i < prev.length; i++) {
+		const buf = prev[i];
+		const pid = proid + "-" + i;
+
+		if (!ArrayBuffer.isView(buf) || buf.byteLength < 1 || buf.byteLength > 2097152)
+			throw new Error("Invalid preview buffer");
+
+		fs.writeFileSync("./local/previews/" + pid + ".jpg", buf, {
+			mode: 0o600,
+			flush: true
+		});
+
+		prev[i] = "https://secure.nettleweb.com/prev.jpg?q=" + pid;
+	}
+
+	pros.push({
+		name: name,
+		cats: tags,
+		desc: desc,
+		date: time,
+		prev: prev,
+		user: uid,
+		stock: stock,
+		price: price
+	});
+
+	fs.writeFileSync("./local/store.json", JSON.stringify({ cats, pros }, void 0, "\t"), {
+		mode: 0o600,
+		flush: true,
+		encoding: "utf-8"
+	});
+}
+
+async function handleGetBOrders(secrets: string): Promise<any> {
+	if (typeof secrets !== "string" || secrets.length !== 2048)
+		throw new Error("Invalid token");
+
+	const uid = await optGet(secretsDB, secrets);
+	if (uid == null)
+		throw new Error("Invalid credentials");
+
+	const list: OrderInfo[] = [];
+	const data = (await optGet(bOrderDB, uid) || "");
+
+	if (data.length > 0) {
+		for (const e of data.split(";", 50)) {
+			const info = await optGet(orderDB, e);
+			if (info == null)
+				throw new Error("Internal database errror");
+
+			list.push(JSON.parse(info));
+		}
+	}
+
+	return list;
+}
+
+async function handleGetSOrders(secrets: string): Promise<any> {
+	if (typeof secrets !== "string" || secrets.length !== 2048)
+		throw new Error("Invalid token");
+
+	const uid = await optGet(secretsDB, secrets);
+	if (uid == null)
+		throw new Error("Invalid credentials");
+
+	const list: OrderInfo[] = [];
+	const data = (await optGet(sOrderDB, uid) || "");
+
+	if (data.length > 0) {
+		for (const e of data.split(";", 50)) {
+			const info = await optGet(orderDB, e);
+			if (info == null)
+				throw new Error("Internal database error");
+
+			list.push(JSON.parse(info));
+		}
+	}
+
+	return list;
+}
+
+async function handleCancelOrder(secrets: string, order: string, passive: boolean): Promise<void> {
+	if (typeof secrets !== "string" || secrets.length !== 2048)
+		throw new Error("Invalid token");
+	if (typeof order !== "string" || order.length < 8)
+		throw new Error("Invalid order");
+	if (typeof passive !== "boolean")
+		throw new Error("Invalid arguments");
+
+	const uid = await optGet(secretsDB, secrets);
+	if (uid == null)
+		throw new Error("Invalid credentials");
+
+	// order ownership check
+	if (passive) {
+		const id = await optGet(sOrderDB, uid);
+		if (id == null)
+			throw new Error("Invalid context");
+		if (id.split(";", 100).indexOf(order, 0) < 0)
+			throw new Error("Unknown order ID");
+	} else {
+		const id = await optGet(bOrderDB, uid);
+		if (id == null)
+			throw new Error("Invalid context");
+		if (id.split(";", 100).indexOf(order, 0) < 0)
+			throw new Error("Unknown order ID");
+	}
+
+	const data = await optGet(orderDB, order);
+	if (data == null)
+		throw new Error("Invalid order ID");
+
+	const info: OrderInfo = JSON.parse(data);
+	if (info.state !== 0)
+		throw new Error("Invalid order state");
+
+	const list = JSON.parse(fs.readFileSync("./local/store.json", "utf-8"));
+	for (const e of info.pros) {
+		for (const it of list.pros) {
+			if (e === it.date.toString(36)) {
+				it.stock++;
+				break;
+			}
+		}
+	}
+
+	(info as any).state = 1;
+	await orderDB.put(order, JSON.stringify(info, void 0, "\t"));
+
+	fs.writeFileSync("./local/store.json", JSON.stringify(list, void 0, "\t"), {
+		mode: 0o600,
+		flush: true,
+		encoding: "utf-8"
+	});
+}
+
+async function handleConfirmOrder(secrets: string, order: string): Promise<void> {
+	if (typeof secrets !== "string" || secrets.length !== 2048)
+		throw new Error("Invalid token");
+	if (typeof order !== "string" || order.length < 8)
+		throw new Error("Invalid order");
+
+	const uid = await optGet(secretsDB, secrets);
+	if (uid == null)
+		throw new Error("Invalid credentials");
+
+	// ownership check
+	{
+		const id = await optGet(sOrderDB, uid);
+		if (id == null)
+			throw new Error("Invalid context");
+		if (id.split(";", 100).indexOf(order, 0) < 0)
+			throw new Error("Unknown order ID");
+	}
+
+	const data = await optGet(orderDB, order);
+	if (data == null)
+		throw new Error("Invalid order ID");
+
+	const info: OrderInfo = JSON.parse(data);
+	if (info.state !== 0)
+		throw new Error("Invalid order state");
+
+	(info as any).state = 2;
+	await orderDB.put(order, JSON.stringify(info, void 0, "\t"));
+}
+
+async function handleUpdatePayment(secrets: string, payment: string): Promise<void> {
+	if (typeof secrets !== "string" || secrets.length !== 2048)
+		throw new Error("Invalid token");
+	if (typeof payment !== "string" || (payment = payment.trim()).length > 1000)
+		throw new Error("Invalid content");
+
+	const uid = await optGet(secretsDB, secrets);
+	if (uid == null)
+		throw new Error("Invalid credentials");
+
+	const info = await optUserInfo(uid);
+	if (info == null)
+		throw new Error("Internal database error");
+
+	(info as any).payment = payment;
+	await putUserInfo(uid, info);
+}
+
 async function handleCount(id: any): Promise<void> {
 	if (typeof id !== "number" || !Number.isSafeInteger(id) || id < 1640995200000 || id > Date.now())
 		throw new Error("Invalid entry ID");
@@ -1247,18 +1607,14 @@ async function handleCount(id: any): Promise<void> {
 	count[id] = (count[id] || 0) + 1;
 }
 
-async function handleStore(): Promise<any> {
-	return JSON.parse(await fs.promises.readFile("./local/store.json", "utf-8"), void 0);
-}
-
 async function handleTunnel(url: any, mode: any): Promise<any> {
 	if (typeof url !== "string" || !url.startsWith("http") || url.length > 2048)
 		throw new Error("Invalid URL");
 
-	if (mode === 1)
-		return "https://relay.unbioctium.com/?q=" + encodeURIComponent(url);
-	else
-		return webproxy.openSession(url, new webproxysession());
+	// if (mode === 1)
+	// 	throw new Error("Please use raw embed v2 instead");
+
+	return webproxy.openSession(url, new webproxysession());
 }
 
 async function handleArticles(): Promise<any> {
@@ -1448,22 +1804,34 @@ function handleFetch(path: SIOPath, data: any): Promise<any> {
 			return handleRequestMessages(data[0], data[1], data[2]);
 		case SIOPath.requestchannels:
 			return handleRequestChannels();
-		case SIOPath.count:
-			return handleCount(data);
 		case SIOPath.store:
 			return handleStore();
+		case SIOPath.addproduct:
+			return handleAddProduct(data[0], data[1], data[2], data[3], data[4], data[5], data[6]);
+		case SIOPath.getBOrders:
+			return handleGetBOrders(data);
+		case SIOPath.getSOrders:
+			return handleGetSOrders(data);
+		case SIOPath.cancelorder:
+			return handleCancelOrder(data[0], data[1], data[2]);
+		case SIOPath.confirmorder:
+			return handleConfirmOrder(data[0], data[1]);
+		case SIOPath.updatepayment:
+			return handleUpdatePayment(data[0], data[1]);
+		case SIOPath.count:
+			return handleCount(data);
 		case SIOPath.tunnel:
 			return handleTunnel(data[0], data[1]);
 		case SIOPath.articles:
 			return handleArticles();
 		case SIOPath.ytsearch:
 			return handleYtSearch(data[0], data[1]);
-		case SIOPath.uploadGame:
+		case SIOPath.uploadgame:
 			return handleUploadGame(data[0], data[1], data[2], data[3], data[4], data[5]);
-		case SIOPath.editGameInfo:
+		case SIOPath.editgameinfo:
 			return handleEditInfo(data[0], data[1], data[2], data[3], data[4]);
 		default:
-			throw new Error("Invalid path: " + path);
+			return Promise.reject(new Error("Invalid path: " + path));
 	}
 }
 
@@ -1483,6 +1851,9 @@ async function handleSignal(signal: string) {
 		await idDB.close();
 		await msgDB.close();
 		await emailDB.close();
+		await orderDB.close();
+		await bOrderDB.close();
+		await sOrderDB.close();
 		await secretsDB.close();
 		await friendsDB.close();
 		await chnlInfoDB.close();
@@ -1526,8 +1897,8 @@ dns.promises.setServers(["1.1.1.1", "1.0.0.1"]);
 fs.rmSync("./local/sessions", { force: true, recursive: true });
 fs.mkdirSync("./local/games", { mode: 0o700, recursive: true });
 fs.mkdirSync("./local/avatar", { mode: 0o700, recursive: true });
-fs.mkdirSync("./local/chrome", { mode: 0o700, recursive: true });
 fs.mkdirSync("./local/models", { mode: 0o700, recursive: true });
+fs.mkdirSync("./local/previews", { mode: 0o700, recursive: true });
 fs.mkdirSync("./local/sessions", { mode: 0o700, recursive: true });
 
 Object.defineProperty(BigInt.prototype, "toJSON", {
@@ -1595,6 +1966,8 @@ const emailRegex = /(?:[a-z0-9!#$%&'*+/=?^_`{|}~-]+(?:\.[a-z0-9!#$%&'*+/=?^_`{|}
 const defaultAvatar = fs.readFileSync("./res/user.png");
 
 const resetTemplate = fs.readFileSync("./res/reset.html", "utf-8");
+
+const paymentTemplate = fs.readFileSync("./res/pay.html", "utf-8");
 
 const resetEmailTemplate = fs.readFileSync("./res/resetemail.html", "utf-8");
 
@@ -1676,6 +2049,21 @@ const emailDB = userDB.sublevel<string, string>("!_em_!", {
 	keyEncoding: "utf8",
 	valueEncoding: "utf8"
 });
+const orderDB = userDB.sublevel<string, string>("!_or_!", {
+	separator: "\n",
+	keyEncoding: "utf8",
+	valueEncoding: "utf8"
+});
+const bOrderDB = userDB.sublevel<string, string>("!_bo_!", {
+	separator: "\n",
+	keyEncoding: "utf8",
+	valueEncoding: "utf8"
+});
+const sOrderDB = userDB.sublevel<string, string>("!_so_!", {
+	separator: "\n",
+	keyEncoding: "utf8",
+	valueEncoding: "utf8"
+});
 const secretsDB = userDB.sublevel<string, string>("!_sc_!", {
 	separator: "\n",
 	keyEncoding: "utf8",
@@ -1693,6 +2081,21 @@ await msgDB.open({
 	createIfMissing: true
 });
 await emailDB.open({
+	passive: false,
+	errorIfExists: false,
+	createIfMissing: true
+});
+await orderDB.open({
+	passive: false,
+	errorIfExists: false,
+	createIfMissing: true
+});
+await bOrderDB.open({
+	passive: false,
+	errorIfExists: false,
+	createIfMissing: true
+});
+await sOrderDB.open({
 	passive: false,
 	errorIfExists: false,
 	createIfMissing: true
@@ -1905,9 +2308,9 @@ client.on("messageUpdate", (omsg, nmsg) => {
 const webproxy: any = new hammerhead.Proxy();
 const webproxyinfo = webproxy.server1Info = webproxy.server2Info = {
 	port: 443,
-	domain: "https://aq.giigle.cf",
+	domain: "https://api.catfish.gq",
 	protocol: "https:",
-	hostname: "aq.giigle.cf",
+	hostname: "api.catfish.gq",
 	cacheRequests: false,
 	crossDomainPort: 443
 };
@@ -1916,7 +2319,7 @@ webproxy.proxyOptions = {
 	cache: false,
 	port1: 443,
 	port2: 443,
-	hostname: "aq.giigle.cf",
+	hostname: "api.catfish.gq",
 	disableHttp2: false,
 	developmentMode: false,
 	nativeAutomation: false
@@ -1952,7 +2355,7 @@ class webproxysession extends hammerhead.Session {
 }
 
 //////////////////////////////////////////////////
-// HTTP Server
+// HTTP Server + Socket.io
 //////////////////////////////////////////////////
 
 const httpServer = https.createServer({
@@ -1963,6 +2366,32 @@ const httpServer = https.createServer({
 	maxHeaderSize: 32768,
 	requestTimeout: 15000,
 }, void 0);
+
+const io = new Server(httpServer, {
+	path: "/webapi/",
+	cors: {
+		origin: "*",
+		maxAge: 7200,
+		methods: ["GET", "HEAD"],
+		credentials: false,
+		preflightContinue: true,
+		optionsSuccessStatus: 200
+	},
+	pingTimeout: 10000,
+	pingInterval: 15000,
+	connectTimeout: 20000,
+	upgradeTimeout: 10000,
+	httpCompression: true,
+	perMessageDeflate: true,
+	maxHttpBufferSize: 28000000,
+	destroyUpgrade: true,
+	destroyUpgradeTimeout: 1000,
+	cleanupEmptyChildNamespaces: true
+});
+
+httpServer.removeAllListeners("request");
+httpServer.removeAllListeners("upgrade");
+
 httpServer.on("secureConnection", (sock) => {
 	if (unsafeIP(sock.remoteAddress))
 		sock.end("Forbidden", "utf-8");
@@ -1986,18 +2415,19 @@ httpServer.on("upgrade", (req, sock, head) => {
 	}
 
 	switch (host) {
-		case "aq.giigle.cf":
-		case "aq.giigle.cf:443":
+		case "api.catfish.gq":
+		case "api.catfish.gq:443":
 			webproxy._onUpgradeRequest(req, sock, head, webproxyinfo);
 			break;
 		case "service.nettleweb.com":
-		case "__api__0.unbioctium.com":
 		case "xn--__-api__-vw3k4a7bm.unbioctium.com":
-			if (!path.startsWith("/webapi/"))
+			if (path.startsWith("/webapi"))
+				io.engine.handleUpgrade(req as any, sock, head);
+			else
 				sock.end("Forbidden", "utf-8");
 			break;
 		default:
-			sock.end("Invalid Host", "utf-8");
+			sock.end("Invalid Request", "utf-8");
 			break;
 	}
 });
@@ -2012,31 +2442,6 @@ httpServer.listen(443, "0.0.0.0", 255, () => {
 	console.log("HTTP server started on " + address);
 });
 
-//////////////////////////////////////////////////
-// socket.io
-//////////////////////////////////////////////////
-
-const io = new Server(httpServer, {
-	path: "/webapi/",
-	cors: {
-		origin: "*",
-		maxAge: 7200,
-		methods: ["GET", "HEAD"],
-		credentials: false,
-		preflightContinue: true,
-		optionsSuccessStatus: 200
-	},
-	pingTimeout: 10000,
-	pingInterval: 15000,
-	connectTimeout: 20000,
-	upgradeTimeout: 10000,
-	httpCompression: true,
-	perMessageDeflate: true,
-	maxHttpBufferSize: 28000000,
-	destroyUpgrade: true,
-	destroyUpgradeTimeout: 1000,
-	cleanupEmptyChildNamespaces: true
-});
 io.on("connection", (socket) => {
 	if (__state__ !== 0) {
 		socket.disconnect(true);

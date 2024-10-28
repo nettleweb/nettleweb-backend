@@ -26,8 +26,19 @@ declare global {
 		readonly name: string;
 		readonly email: string;
 		readonly secrets: string;
+		readonly payment: string | null;
 		readonly totpkey: string | null;
 		readonly password: string | null;
+	}
+
+	export interface OrderInfo {
+		readonly id: string;
+		readonly pros: string[];
+		readonly date: number;
+		readonly state: number;
+		readonly price: number;
+		readonly seller: string;
+		readonly address: string;
 	}
 
 	export interface MessageFile {
@@ -77,14 +88,22 @@ declare global {
 		requestmessages = 7,
 		requestchannels = 22,
 
+		// shop operations
+		store = 48,
+		addproduct = 49,
+		getBOrders = 50,
+		getSOrders = 51,
+		cancelorder = 52,
+		confirmorder = 53,
+		updatepayment = 54,
+
 		// misc operations
 		count = 14,
-		store = 42,
 		tunnel = 41,
 		articles = 47,
 		ytsearch = 40,
-		uploadGame = 13,
-		editGameInfo = 23
+		uploadgame = 13,
+		editgameinfo = 23
 	}
 }
 export { };
