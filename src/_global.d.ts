@@ -25,8 +25,9 @@ declare global {
 		readonly vip: UserVip | null;
 		readonly name: string;
 		readonly email: string;
+		readonly paycc: string | null;
+		readonly paydesc: string | null;
 		readonly secrets: string;
-		readonly payment: string | null;
 		readonly totpkey: string | null;
 		readonly password: string | null;
 	}
@@ -39,6 +40,8 @@ declare global {
 		readonly price: number;
 		readonly seller: string;
 		readonly address: string;
+		readonly buyerEmail: string;
+		readonly sellerEmail: string;
 	}
 
 	export interface MessageFile {

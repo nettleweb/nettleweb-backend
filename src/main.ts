@@ -139,6 +139,10 @@ function handleRequest(req: http.IncomingMessage, res: http.ServerResponse) {
 
 		const url = new URL(rawPath, "https://nettleweb.com/");
 		switch (url.pathname) {
+			case "/beta":
+				res.writeHead(301, "", { "Content-Type": "text/plain", "Location": "https://b3a4da0a.nettleweb.pages.dev/" });
+				res.end("301 Moved Permanently", "utf-8");
+				break;
 			case "/pay.xml":
 				{
 					const a1 = (url.searchParams.get("a1") || "").trim();
@@ -149,7 +153,7 @@ function handleRequest(req: http.IncomingMessage, res: http.ServerResponse) {
 					const i = url.searchParams.get("i") || "";
 					const u = url.searchParams.get("u") || "";
 
-					if (a1.length < 2 || c.length < 2 || r.length < 2 || n.length < 2 || i.length < 4 || u.length !== 2048) {
+					if (a1.length < 2 || c.length < 2 || r.length < 2 || n.length !== 2 || i.length < 4 || u.length !== 2048) {
 						res.writeHead(400, "", { "Content-Type": "text/plain" });
 						res.end("400 Bad Request", "utf-8");
 						return;
@@ -159,6 +163,10 @@ function handleRequest(req: http.IncomingMessage, res: http.ServerResponse) {
 						const uid = await optGet(secretsDB, u);
 						if (uid == null)
 							throw new Error("Invalid credentials");
+
+						const email = (await optUserInfo(uid))?.email;
+						if (email == null)
+							throw new Error("Internal database error");
 
 						const time = Date.now();
 						const list = JSON.parse(fs.readFileSync("./local/store.json", "utf-8"));
@@ -178,17 +186,25 @@ function handleRequest(req: http.IncomingMessage, res: http.ServerResponse) {
 										state: 0,
 										price: 0,
 										seller: user,
-										address: address
+										address: address,
+										buyerEmail: email,
+										sellerEmail: ""
 									});
 
-									(order as any).price += item.price;
+									const info = (order as any).sinfo || await optUserInfo(user);
+									if (info == null)
+										throw new Error("Internal database error");
+
+									(order as any).sellerEmail = info.email;
+									(order as any).price += item.price + ((info.paycc || "US") === n ? item.deliv1 : item.deliv2);
+									(order as any).sinfo = info;
 									order.pros.push(id);
 									item.stock--;
 									break;
 								}
 							}
 						}
-						
+
 						let html: string = "<ul>";
 
 						for (const k of Object.keys(orders)) {
@@ -196,11 +212,11 @@ function handleRequest(req: http.IncomingMessage, res: http.ServerResponse) {
 							const oid = order.id;
 
 							{
-								const info = await optUserInfo(k);
-								if (info == null)
-									throw new Error("Internal database error");
+								const info: UserInfo = (order as any).sinfo;
 
-								html += "<li><h4>Seller Information</h4><div>UID: " +  k + "</div><div>Name: " + info.name + "</div><div>Email: " + info.email + "</div><h4>Payment Description</h4><div>" + (info.payment || "This seller has not specified any payment methods. Please contact the seller manually via the email provided above to continue your purchase.") + "</div></li>";
+								// Create page from template
+
+								html += "<li><h3>Order ID: " + oid + "</h3><div>Items: " + order.pros.length + "</div><div>Total: <b>$" + order.price.toFixed(2) + "</b> (including additional delivery fee)</div><h4>Seller Information</h4><div>UID: " + k + "</div><div>Name: " + (info.name || info.id) + "</div><div>Email: " + info.email + "</div><h4>How to pay?</h4><div>" + (info.paydesc || "This seller has not specified any payment methods. Please contact the seller manually via the email provided above to continue your purchase.") + "</div></li>";
 							}
 
 							await orderDB.put(oid, JSON.stringify(order, void 0, "\t"));
@@ -483,8 +499,9 @@ async function handleLogin(token: string): Promise<any> {
 		vip: null,
 		name: user.name || "",
 		email: email,
+		paycc: null,
 		secrets: secrets,
-		payment: null,
+		paydesc: null,
 		totpkey: null,
 		password: null
 	});
@@ -631,8 +648,9 @@ async function handleVerifyEmail(user: string, code: string): Promise<string> {
 				vip: null,
 				name: "",
 				email: email,
+				paycc: null,
 				secrets: secrets,
-				payment: null,
+				paydesc: null,
 				totpkey: null,
 				password: it.pass
 			});
@@ -878,7 +896,8 @@ async function handleUserData(secrets: string): Promise<any> {
 		name: info.name,
 		email: info.email,
 		avatar: fs.existsSync(avatar) ? await fs.promises.readFile(avatar) : defaultAvatar,
-		payment: info.payment
+		paycc: info.paycc,
+		paydesc: info.paydesc
 	};
 }
 
@@ -1384,7 +1403,7 @@ async function handleStore(): Promise<any> {
 	return JSON.parse(await fs.promises.readFile("./local/store.json", "utf-8"), void 0);
 }
 
-async function handleAddProduct(secrets: string, name: string, tags: string, desc: string, prev: (Buffer | string)[], stock: number, price: number): Promise<void> {
+async function handleAddProduct(secrets: string, name: string, tags: string, desc: string, prev: (Buffer | string)[], stock: number, price: number, deliv1: number, deliv2: number): Promise<void> {
 	if (typeof secrets !== "string" || secrets.length !== 2048)
 		throw new Error("Invalid token");
 	if (typeof name !== "string" || (name = name.trim()).length < 1 || name.length > 256)
@@ -1399,10 +1418,21 @@ async function handleAddProduct(secrets: string, name: string, tags: string, des
 		throw new Error("Invalid item stock");
 	if (typeof price !== "number" || price < 0.01 || price > 999.99)
 		throw new Error("Invalid item price");
+	if (typeof deliv1 !== "number" || deliv1 < 0 || deliv1 > 99.99)
+		throw new Error("Invalid national delivery price");
+	if (typeof deliv2 !== "number" || deliv2 < 0 || deliv2 > 99.99)
+		throw new Error("Invalid international delivery price");
 
 	const uid = await optGet(secretsDB, secrets);
 	if (uid == null)
 		throw new Error("Invalid credentials");
+
+	const info = await optUserInfo(uid);
+	if (info == null)
+		throw new Error("Internal database error");
+
+	if (info.vip == null)
+		throw new Error("Only manually approved users can add items");
 
 	const { cats, pros } = JSON.parse(fs.readFileSync("./local/store.json", "utf-8"));
 
@@ -1437,7 +1467,9 @@ async function handleAddProduct(secrets: string, name: string, tags: string, des
 		prev: prev,
 		user: uid,
 		stock: stock,
-		price: price
+		price: price,
+		deliv1: deliv1,
+		deliv2: deliv2
 	});
 
 	fs.writeFileSync("./local/store.json", JSON.stringify({ cats, pros }, void 0, "\t"), {
@@ -1581,11 +1613,13 @@ async function handleConfirmOrder(secrets: string, order: string): Promise<void>
 	await orderDB.put(order, JSON.stringify(info, void 0, "\t"));
 }
 
-async function handleUpdatePayment(secrets: string, payment: string): Promise<void> {
+async function handleUpdatePayment(secrets: string, desc: string, cc: string): Promise<void> {
 	if (typeof secrets !== "string" || secrets.length !== 2048)
 		throw new Error("Invalid token");
-	if (typeof payment !== "string" || (payment = payment.trim()).length > 1000)
-		throw new Error("Invalid content");
+	if (typeof desc !== "string" || (desc = desc.trim()).length > 1000)
+		throw new Error("Invalid description");
+	if (typeof cc !== "string" || (cc = cc.toUpperCase()).length !== 2)
+		throw new Error("Invalid country code");
 
 	const uid = await optGet(secretsDB, secrets);
 	if (uid == null)
@@ -1595,7 +1629,8 @@ async function handleUpdatePayment(secrets: string, payment: string): Promise<vo
 	if (info == null)
 		throw new Error("Internal database error");
 
-	(info as any).payment = payment;
+	(info as any).paycc = cc;
+	(info as any).paydesc = desc;
 	await putUserInfo(uid, info);
 }
 
@@ -1607,12 +1642,9 @@ async function handleCount(id: any): Promise<void> {
 	count[id] = (count[id] || 0) + 1;
 }
 
-async function handleTunnel(url: any, mode: any): Promise<any> {
+async function handleTunnel(url: string): Promise<any> {
 	if (typeof url !== "string" || !url.startsWith("http") || url.length > 2048)
 		throw new Error("Invalid URL");
-
-	// if (mode === 1)
-	// 	throw new Error("Please use raw embed v2 instead");
 
 	return webproxy.openSession(url, new webproxysession());
 }
@@ -1807,7 +1839,7 @@ function handleFetch(path: SIOPath, data: any): Promise<any> {
 		case SIOPath.store:
 			return handleStore();
 		case SIOPath.addproduct:
-			return handleAddProduct(data[0], data[1], data[2], data[3], data[4], data[5], data[6]);
+			return handleAddProduct(data[0], data[1], data[2], data[3], data[4], data[5], data[6], data[7], data[8]);
 		case SIOPath.getBOrders:
 			return handleGetBOrders(data);
 		case SIOPath.getSOrders:
@@ -1817,11 +1849,11 @@ function handleFetch(path: SIOPath, data: any): Promise<any> {
 		case SIOPath.confirmorder:
 			return handleConfirmOrder(data[0], data[1]);
 		case SIOPath.updatepayment:
-			return handleUpdatePayment(data[0], data[1]);
+			return handleUpdatePayment(data[0], data[1], data[2]);
 		case SIOPath.count:
 			return handleCount(data);
 		case SIOPath.tunnel:
-			return handleTunnel(data[0], data[1]);
+			return handleTunnel(data[0]);
 		case SIOPath.articles:
 			return handleArticles();
 		case SIOPath.ytsearch:
