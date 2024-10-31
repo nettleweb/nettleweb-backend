@@ -68,7 +68,24 @@ function unsafeIP(ip: any): boolean {
 	return false;
 }
 
-function generateTOTP(key: string, time: number) {
+function escapeHTML(text: string): string {
+	return text.replace(/[&<"']/g, (ch) => {
+		switch (ch) {
+			case "&":
+				return "&amp;";
+			case "<":
+				return "&lt;";
+			case ">":
+				return "&gt;";
+			case "\"":
+				return "&quot;";
+			default:
+				return "";
+		}
+	});
+}
+
+function generateTOTP(key: string, time: number): string {
 	// Convert time step to a buffer
 	const timeBuf = new DataView(new ArrayBuffer(8), 0, 8);
 	timeBuf.setBigUint64(0, BigInt(Math.floor(time / 30000)), false);
@@ -139,10 +156,6 @@ function handleRequest(req: http.IncomingMessage, res: http.ServerResponse) {
 
 		const url = new URL(rawPath, "https://nettleweb.com/");
 		switch (url.pathname) {
-			case "/beta":
-				res.writeHead(301, "", { "Content-Type": "text/plain", "Location": "https://b3a4da0a.nettleweb.pages.dev/" });
-				res.end("301 Moved Permanently", "utf-8");
-				break;
 			case "/pay.xml":
 				{
 					const a1 = (url.searchParams.get("a1") || "").trim();
@@ -216,7 +229,7 @@ function handleRequest(req: http.IncomingMessage, res: http.ServerResponse) {
 
 								// Create page from template
 
-								html += "<li><h3>Order ID: " + oid + "</h3><div>Items: " + order.pros.length + "</div><div>Total: <b>$" + order.price.toFixed(2) + "</b> (including additional delivery fee)</div><h4>Seller Information</h4><div>UID: " + k + "</div><div>Name: " + (info.name || info.id) + "</div><div>Email: " + info.email + "</div><h4>How to pay?</h4><div>" + (info.paydesc || "This seller has not specified any payment methods. Please contact the seller manually via the email provided above to continue your purchase.") + "</div></li>";
+								html += "<li><h3>Order ID: " + oid + "</h3><div>Items: " + order.pros.length + "</div><div>Total: <b>$" + order.price.toFixed(2) + "</b> (including additional delivery fee)</div><h4>Seller Information</h4><div>UID: " + k + "</div><div>Name: " + escapeHTML(info.name || info.id) + "</div><div>Email: " + info.email + "</div><h4>How to pay?</h4><pre>" + escapeHTML(info.paydesc || "This seller has not specified any payment methods. Please contact the seller manually via the email provided above to continue your purchase.") + "</pre></li>";
 							}
 
 							await orderDB.put(oid, JSON.stringify(order, void 0, "\t"));
@@ -317,8 +330,8 @@ function handleRequest(req: http.IncomingMessage, res: http.ServerResponse) {
 								(info as any).password = pas;
 								await putUserInfo(uid, info);
 							})().then(() => {
-								res.writeHead(200, "", { "Content-Type": "text/plain" });
-								res.end("Success", "utf-8");
+								res.writeHead(301, "", { "Content-Type": "text/plain", "Location": "https://nettleweb.com/" });
+								res.end("301 Moved Permanently", "utf-8");
 							}).catch((err) => {
 								console.error("password reset handler error: ", err);
 								res.writeHead(500, "", { "Content-Type": "text/plain" });
@@ -1403,9 +1416,11 @@ async function handleStore(): Promise<any> {
 	return JSON.parse(await fs.promises.readFile("./local/store.json", "utf-8"), void 0);
 }
 
-async function handleAddProduct(secrets: string, name: string, tags: string, desc: string, prev: (Buffer | string)[], stock: number, price: number, deliv1: number, deliv2: number): Promise<void> {
+async function handleAddProduct(secrets: string, id: string | number, name: string, tags: string, desc: string, prev: (Buffer | string)[], stock: number, price: number, deliv1: number, deliv2: number): Promise<void> {
 	if (typeof secrets !== "string" || secrets.length !== 2048)
 		throw new Error("Invalid token");
+	if (typeof id !== "string" || id.length > 20)
+		throw new Error("Invalid item ID");
 	if (typeof name !== "string" || (name = name.trim()).length < 1 || name.length > 256)
 		throw new Error("Invalid item name");
 	if (typeof tags !== "string" || (tags = tags.toLowerCase().trim()).length > 300)
@@ -1442,7 +1457,7 @@ async function handleAddProduct(secrets: string, name: string, tags: string, des
 	}
 
 	const time = Date.now();
-	const proid = time.toString(10);
+	const proid = (id = parseInt(id, 36) || time).toString(36);
 
 	for (let i = 0; i < prev.length; i++) {
 		const buf = prev[i];
@@ -1459,18 +1474,38 @@ async function handleAddProduct(secrets: string, name: string, tags: string, des
 		prev[i] = "https://secure.nettleweb.com/prev.jpg?q=" + pid;
 	}
 
-	pros.push({
-		name: name,
-		cats: tags,
-		desc: desc,
-		date: time,
-		prev: prev,
-		user: uid,
-		stock: stock,
-		price: price,
-		deliv1: deliv1,
-		deliv2: deliv2
-	});
+	if (id !== time) {
+		for (const pro of pros) {
+			if (pro.date === id) {
+				if (pro.user !== uid)
+					throw new Error("Not allowed override items added by other users");
+
+				pro.name = name;
+				pro.cats = tags;
+				pro.desc = desc;
+				pro.prev = prev;
+				pro.stock = stock;
+				pro.price = price;
+				pro.deliv1 = deliv1;
+				pro.deliv2 = deliv2;
+
+				break;
+			}
+		}
+	} else {
+		pros.push({
+			name: name,
+			cats: tags,
+			desc: desc,
+			date: id,
+			prev: prev,
+			user: uid,
+			stock: stock,
+			price: price,
+			deliv1: deliv1,
+			deliv2: deliv2
+		});
+	}
 
 	fs.writeFileSync("./local/store.json", JSON.stringify({ cats, pros }, void 0, "\t"), {
 		mode: 0o600,
