@@ -97,8 +97,8 @@ function handleRequest(req, res) {
         return;
     }
     switch (host) {
-        case "api.catfish.gq":
-        case "api.catfish.gq:443":
+        case "xn--e88h.giigle.cf":
+        case "xn--e88h.giigle.cf:443":
             webproxy._onRequest(req, res, webproxyinfo);
             return;
         case "service.nettleweb.com":
@@ -1582,7 +1582,7 @@ function handleFetch(path, data) {
         case 48 /* SIOPath.store */:
             return handleStore();
         case 49 /* SIOPath.addproduct */:
-            return handleAddProduct(data[0], data[1], data[2], data[3], data[4], data[5], data[6], data[7], data[8]);
+            return handleAddProduct(data[0], data[1], data[2], data[3], data[4], data[5], data[6], data[7], data[8], data[9]);
         case 50 /* SIOPath.getBOrders */:
             return handleGetBOrders(data);
         case 51 /* SIOPath.getSOrders */:
@@ -2003,9 +2003,9 @@ client.on("messageUpdate", (omsg, nmsg) => {
 const webproxy = new hammerhead.Proxy();
 const webproxyinfo = webproxy.server1Info = webproxy.server2Info = {
     port: 443,
-    domain: "https://api.catfish.gq",
+    domain: "https://xn--e88h.giigle.cf",
     protocol: "https:",
-    hostname: "api.catfish.gq",
+    hostname: "xn--e88h.giigle.cf",
     cacheRequests: false,
     crossDomainPort: 443
 };
@@ -2013,7 +2013,7 @@ webproxy.proxyOptions = {
     cache: false,
     port1: 443,
     port2: 443,
-    hostname: "api.catfish.gq",
+    hostname: "xn--e88h.giigle.cf",
     disableHttp2: false,
     developmentMode: false,
     nativeAutomation: false
@@ -2095,13 +2095,13 @@ httpServer.on("upgrade", (req, sock, head) => {
         return;
     }
     switch (host) {
-        case "api.catfish.gq":
-        case "api.catfish.gq:443":
+        case "xn--e88h.giigle.cf":
+        case "xn--e88h.giigle.cf:443":
             webproxy._onUpgradeRequest(req, sock, head, webproxyinfo);
             break;
         case "service.nettleweb.com":
         case "xn--__-api__-vw3k4a7bm.unbioctium.com":
-            if (path.startsWith("/webapi"))
+            if (path.startsWith("/webapi/"))
                 io.engine.handleUpgrade(req, sock, head);
             else
                 sock.end("Forbidden", "utf-8");
