@@ -14,6 +14,112 @@ import { ClassicLevel } from "classic-level";
 import { AbstractLevel } from "abstract-level";
 import hammerhead from "testcafe-hammerhead";
 import Base32 from "./Base32.js";
+import { RangeOptions } from "abstract-level/types/interfaces.js";
+
+async function tick(firstTime: boolean) {
+	// DDNS Client
+	try {
+		const myip = (await fetchBuffer("https://ipinfo.io/ip"))?.toString("utf-8");
+		if (myip == null)
+			throw new Error("Failed to get current IP address");
+
+		{
+			const res = await fetch("https://api.cloudflare.com/client/v4/zones/8b7cdd310723cd60f59fe545122f4a9c/dns_records/c3f6761b12bfe5c3507c425801f83200", {
+				body: JSON.stringify({
+					ttl: 180,
+					type: "A",
+					name: "mlx",
+					proxied: true,
+					content: myip,
+					comment: "Updated automatically by Cloudflare DDNS client"
+				}, void 0, "\t"),
+				method: "PUT",
+				headers: {
+					"Accept": "application/json",
+					"X-Auth-Key": "ad38bbe5e3d457485138df2700b3515e669e2",
+					"X-Auth-Email": "ruochenjia@outlook.com"
+				}
+			});
+			if (!res.ok)
+				throw new Error("Failed to fetch Cloudflare API");
+			if (!JSON.parse(await res.text()).success)
+				throw new Error("Remote returned unexpected response");
+		}
+
+		{
+			const res = await fetchJSON("https://api.dynu.com/nic/clientupdate?username=fuckyougoogle&password=ilovesouth32&myipv4=" + myip + "&myipv6=no&uin=1");
+			if (res == null)
+				throw new Error("Failed to fetch DDNS client API");
+			if (res.statusCode !== "Good")
+				throw new Error("Remote returned error status code");
+		}
+	} catch (err) {
+		console.error("DDNS Client Address Update Error: ", err);
+	}
+
+	{
+		if (firstTime && fs.existsSync("./local/articles.json") && (Date.now() - fs.lstatSync("./local/articles.json", { bigint: false, throwIfNoEntry: true }).mtimeMs) < 86400000) {
+			const results: any[] = JSON.parse(fs.readFileSync("./local/articles.json", "utf-8"));
+
+			const rate = results[0];
+			if (typeof rate === "number") {
+				usd2gbp = rate;
+				results.shift();
+			}
+
+			articles = results;
+		}
+
+		const apiKey = config.newsapiKey;
+		const results: any[] = [];
+
+		const r1 = await fetchJSON("https://newsapi.org/v2/top-headlines?country=us&category=general&pageSize=50&apiKey=" + apiKey);
+		if (r1 != null && r1.status === "ok") {
+			for (const e of r1.articles) {
+				if (e.title !== "[Removed]")
+					results.push(e);
+			}
+		}
+
+		const r2 = await fetchJSON("https://newsapi.org/v2/top-headlines?country=us&category=business&pageSize=50&apiKey=" + apiKey);
+		if (r2 != null && r2.status === "ok") {
+			for (const e of r2.articles) {
+				if (e.title !== "[Removed]")
+					results.push(e);
+			}
+		}
+
+		const r3 = await fetchJSON("https://newsapi.org/v2/top-headlines?country=us&category=entertainment&pageSize=50&apiKey=" + apiKey);
+		if (r3 != null && r3.status === "ok") {
+			for (const e of r3.articles) {
+				if (e.title !== "[Removed]")
+					results.push(e);
+			}
+		}
+
+		if (results.length === 0)
+			throw new Error("Failed to fetch articles");
+
+		try {
+			const r = await fetchJSON("https://open.er-api.com/v6/latest/USD");
+			if (r != null && r.result === "success")
+				results.unshift(usd2gbp = r.rates.GBP);
+		} catch (err) {
+			console.error("Failed to update currency exchange rate: ", err);
+		}
+
+		fs.writeFileSync("./local/articles.json", JSON.stringify(results, void 0, "\t"), {
+			mode: 0o600,
+			flush: true,
+			encoding: "utf-8"
+		});
+
+		results.shift();
+		articles = results;
+	}
+
+	setTimeout(tick, firstTime ? 86400000 - (Date.now() % 86400000) : 86400000, false);
+}
 
 function unsafeIP(ip: any): boolean {
 	if (typeof ip !== "string" || ip.length < 2)
@@ -116,13 +222,24 @@ function handleRequest(req: http.IncomingMessage, res: http.ServerResponse) {
 	}
 
 	switch (host) {
-		case "xn--e88h.giigle.cf":
-		case "xn--e88h.giigle.cf:443":
-			webproxy._onRequest(req, res, webproxyinfo);
+		case "x.linu.gq":
+		case "x.linu.gq:443":
+			if ((headers["user-agent"] || "").startsWith("Mozilla/5.0 ") && (headers["sec-fetch-site"] === "same-origin" || headers["sec-fetch-dest"] === "embed"))
+				webproxy._onRequest(req, res, webproxyinfo);
+			else {
+				res.writeHead(404, "", { "Content-Type": "text/plain", "Refresh": "0;url=https://nettleweb.com/" });
+				res.end("404 Not Found", "utf-8");
+			}
 			return;
 		case "service.nettleweb.com":
+		case "_api-v2_.sharstonbooks.co.uk":
 		case "xn--__-api__-vw3k4a7bm.unbioctium.com":
-			io.engine.handleRequest(req as any, res);
+			if ((headers["user-agent"] || "").startsWith("Mozilla/5.0 ") && rawPath.startsWith("/webapi/"))
+				io.engine.handleRequest(req as any, res);
+			else {
+				res.writeHead(404, "", { "Content-Type": "text/plain" });
+				res.end("404 Not Found", "utf-8");
+			}
 			return;
 		default:
 			break;
@@ -163,10 +280,11 @@ function handleRequest(req: http.IncomingMessage, res: http.ServerResponse) {
 					const c = (url.searchParams.get("c") || "").trim();
 					const r = (url.searchParams.get("r") || "").trim();
 					const n = (url.searchParams.get("n") || "").trim();
+					const p = (url.searchParams.get("p") || "").trim();
 					const i = url.searchParams.get("i") || "";
 					const u = url.searchParams.get("u") || "";
 
-					if (a1.length < 2 || c.length < 2 || r.length < 2 || n.length !== 2 || i.length < 4 || u.length !== 2048) {
+					if (a1.length < 2 || c.length < 2 || r.length < 2 || n.length !== 2 || p.length < 2 || i.length < 4 || u.length !== 2048) {
 						res.writeHead(400, "", { "Content-Type": "text/plain" });
 						res.end("400 Bad Request", "utf-8");
 						return;
@@ -184,7 +302,7 @@ function handleRequest(req: http.IncomingMessage, res: http.ServerResponse) {
 						const time = Date.now();
 						const list = JSON.parse(fs.readFileSync("./local/store.json", "utf-8"));
 						const orders: Record<string, OrderInfo> = Object.create(null);
-						const address = a1 + ", " + a2 + ", " + c + ", " + r + ", " + n;
+						const address = a1 + ", " + a2 + ", " + c + ", " + r + ", " + n + " (" + p + ")";
 
 						for (const e of i.split(";", 60)) {
 							for (const item of list.pros) {
@@ -229,7 +347,7 @@ function handleRequest(req: http.IncomingMessage, res: http.ServerResponse) {
 
 								// Create page from template
 
-								html += "<li><h3>Order ID: " + oid + "</h3><div>Items: " + order.pros.length + "</div><div>Total: <b>$" + order.price.toFixed(2) + "</b> (including additional delivery fee)</div><h4>Seller Information</h4><div>UID: " + k + "</div><div>Name: " + escapeHTML(info.name || info.id) + "</div><div>Email: " + info.email + "</div><h4>How to pay?</h4><pre>" + escapeHTML(info.paydesc || "This seller has not specified any payment methods. Please contact the seller manually via the email provided above to continue your purchase.") + "</pre></li>";
+								html += "<li><h3>Order ID: " + oid + "</h3><div>Items: " + order.pros.length + "</div><div>Total: <b>" + (n === "GB" ? ("\xa3" + (order.price * usd2gbp).toFixed(2)) : ("$" + order.price)) + "</b> (including additional delivery fee)</div><h4>Seller Information</h4><div>UID: " + k + "</div><div>Name: " + escapeHTML(info.name || info.id) + "</div><div>Email: " + info.email + "</div><h4>How to pay?</h4><pre>" + escapeHTML(info.paydesc || "This seller has not specified any payment methods. Please contact the seller manually via the email provided above to continue your purchase.") + "</pre></li>";
 							}
 
 							await orderDB.put(oid, JSON.stringify(order, void 0, "\t"));
@@ -413,49 +531,6 @@ async function fetchBuffer(url: string | URL): Promise<Buffer | null> {
 	}
 }
 
-async function updateArticles(force: boolean): Promise<any[]> {
-	if (!force && fs.existsSync("./local/articles.json") && (Date.now() - fs.lstatSync("./local/articles.json", { bigint: false, throwIfNoEntry: true }).mtimeMs) < 86400000)
-		return JSON.parse(fs.readFileSync("./local/articles.json", "utf-8"));
-
-	const apiKey = config.newsapiKey;
-	const results: any[] = [];
-
-	const r1 = await fetchJSON("https://newsapi.org/v2/top-headlines?country=us&category=general&pageSize=50&apiKey=" + apiKey);
-	if (r1 != null && r1.status === "ok") {
-		for (const e of r1.articles) {
-			if (e.title !== "[Removed]")
-				results.push(e);
-		}
-	}
-
-	const r2 = await fetchJSON("https://newsapi.org/v2/top-headlines?country=us&category=business&pageSize=50&apiKey=" + apiKey);
-	if (r2 != null && r2.status === "ok") {
-		for (const e of r2.articles) {
-			if (e.title !== "[Removed]")
-				results.push(e);
-		}
-	}
-
-	const r3 = await fetchJSON("https://newsapi.org/v2/top-headlines?country=us&category=entertainment&pageSize=50&apiKey=" + apiKey);
-	if (r3 != null && r3.status === "ok") {
-		for (const e of r3.articles) {
-			if (e.title !== "[Removed]")
-				results.push(e);
-		}
-	}
-
-	if (results.length === 0)
-		throw new Error("Failed to fetch articles");
-
-	fs.writeFileSync("./local/articles.json", JSON.stringify(results, void 0, "\t"), {
-		mode: 0o600,
-		flush: true,
-		encoding: "utf-8"
-	});
-
-	return results;
-}
-
 async function handleLogin(token: string): Promise<any> {
 	if (typeof token !== "string" || token.length === 0)
 		throw new Error("Invalid token");
@@ -513,6 +588,7 @@ async function handleLogin(token: string): Promise<any> {
 		name: user.name || "",
 		email: email,
 		paycc: null,
+		friends: null,
 		secrets: secrets,
 		paydesc: null,
 		totpkey: null,
@@ -662,6 +738,7 @@ async function handleVerifyEmail(user: string, code: string): Promise<string> {
 				name: "",
 				email: email,
 				paycc: null,
+				friends: null,
 				secrets: secrets,
 				paydesc: null,
 				totpkey: null,
@@ -871,8 +948,13 @@ async function handleDisableTwoFactor(secrets: string, otp: string): Promise<voi
 }
 
 async function handleUserInfo(uid: string): Promise<any> {
-	if (typeof uid !== "string" || uid.length === 0 || uid.length > 100)
+	if (typeof uid !== "string" || uid.length < 4 || uid.length > 50)
 		throw new Error("Invalid UID");
+
+	if (uid.charAt(0) === "@")
+		uid = await optGet(idDB, uid) || "";
+	if (uid.length < 4)
+		throw new Error("User does not exist: " + uid);
 
 	const info = await optUserInfo(uid);
 	if (info == null)
@@ -1044,13 +1126,194 @@ async function handleChangePassword(secrets: string, curPass: string, newPass: s
 	await putUserInfo(uid, info);
 }
 
-async function handleNewChannel(secrets: string, users: string[], name: string): Promise<any> {
+async function handleAddFriend(secrets: string, fuid: string): Promise<void> {
+	if (typeof secrets !== "string" || secrets.length !== 2048)
+		throw new Error("Invalid token");
+
+	const uid = await optGet(secretsDB, secrets);
+	if (uid == null)
+		throw new Error("Invalid credentials");
+
+	const info = await optUserInfo(uid);
+	if (info == null)
+		throw new Error("Internal database error");
+
+	const finfo = await optUserInfo(fuid);
+	if (finfo == null)
+		throw new Error("User does not exist: " + fuid);
+
+	const list = (info.friends || null)?.split(",") || [];
+	if (list.indexOf(fuid) < 0) { // check to prevent duplicates
+		const i2 = list.indexOf("?" + fuid);
+		const i3 = list.indexOf("!" + fuid);
+
+		if (i2 >= 0) { // requested, waiting to be accepted
+			if (i3 >= 0)
+				throw new Error("Internal data error");
+
+			// nothing to do here as already requested
+		} else if (i3 >= 0) { // received a request, so we are accepting it
+			const flist = (finfo.friends || null)?.split(",") || [];
+			const i = flist.indexOf("?" + uid);
+
+			if (i < 0)
+				throw new Error("Internal data error");
+
+			list[i3] = fuid;
+			flist[i] = uid;
+			(info as any).friends = list.join(",");
+			(finfo as any).friends = flist.join(",");
+
+			await putUserInfo(uid, info);
+			await putUserInfo(fuid, finfo);
+		} else { // does not exist yet in any form, so we are creating a request
+			const flist = (finfo.friends || null)?.split(",") || [];
+			for (const it of flist) {
+				switch (it) {
+					case uid:
+					case "?" + uid:
+					case "!" + uid:
+						throw new Error("Internal data error");
+				}
+			}
+
+			list.push("?" + fuid);
+			flist.push("!" + uid);
+			(info as any).friends = list.join(",");
+			(finfo as any).friends = flist.join(",");
+
+			await putUserInfo(uid, info);
+			await putUserInfo(fuid, finfo);
+		}
+	}
+}
+
+async function handleDelFriend(secrets: string, fuid: string): Promise<void> {
+	if (typeof secrets !== "string" || secrets.length !== 2048)
+		throw new Error("Invalid token");
+
+	const uid = await optGet(secretsDB, secrets);
+	if (uid == null)
+		throw new Error("Invalid credentials");
+
+	const info = await optUserInfo(uid);
+	if (info == null)
+		throw new Error("Internal database error");
+
+	const finfo = await optUserInfo(fuid);
+	if (finfo == null)
+		throw new Error("User does not exist: " + fuid);
+
+	const list = (info.friends || null)?.split(",") || [];
+	const i1 = list.indexOf(fuid);
+	const i2 = list.indexOf("?" + fuid);
+	const i3 = list.indexOf("!" + fuid);
+
+	if (i1 >= 0) {
+		if (i2 >= 0 || i3 >= 0)
+			throw new Error("Internal data error");
+
+		const flist = (finfo.friends || "").split(",");
+		const i = flist.indexOf(uid);
+
+		if (i < 0)
+			throw new Error("Internal data error");
+
+		list.splice(i1, 1);
+		flist.splice(i, 1);
+		(info as any).friends = list.join(",");
+		(finfo as any).friends = flist.join(",");
+
+		await putUserInfo(uid, info);
+		await putUserInfo(fuid, finfo);
+	} else if (i2 >= 0) {
+		if (i3 >= 0)
+			throw new Error("Internal data error");
+
+		const flist = (finfo.friends || "").split(",");
+		const i = flist.indexOf("!" + uid);
+
+		if (i < 0)
+			throw new Error("Internal data error");
+
+		list.splice(i2, 1);
+		flist.splice(i, 1);
+		(info as any).friends = list.join(",");
+		(finfo as any).friends = flist.join(",");
+
+		await putUserInfo(uid, info);
+		await putUserInfo(fuid, finfo);
+	} else if (i3 >= 0) {
+		const flist = (finfo.friends || "").split(",");
+		const i = flist.indexOf("?" + uid);
+
+		if (i < 0)
+			throw new Error("Internal data error");
+
+		list.splice(i2, 1);
+		flist.splice(i, 1);
+		(info as any).friends = list.join(",");
+		(finfo as any).friends = flist.join(",");
+
+		await putUserInfo(uid, info);
+		await putUserInfo(fuid, finfo);
+	} // else nothing to do
+}
+
+async function handleGetFriends(secrets: string, index: number): Promise<any[]> {
+	if (typeof secrets !== "string" || secrets.length !== 2048)
+		throw new Error("Invalid token");
+	if (!Number.isSafeInteger(index) || index < 0)
+		throw new Error("Invalid index");
+
+	const uid = await optGet(secretsDB, secrets);
+	if (uid == null)
+		throw new Error("Invalid credentials");
+
+	const info = await optUserInfo(uid);
+	if (info == null)
+		throw new Error("Internal database error");
+
+	const data = info.friends || "";
+	if (data.length < 1)
+		return [];
+
+	const list = data.split(",").slice(index, index + 10);
+	for (let i = 0; i < list.length; i++) {
+		const uid = list[i];
+		switch (uid[0]) {
+			case "!":
+				{
+					const e = await handleUserInfo(uid.slice(1));
+					e.state = 2;
+					list[i] = e;
+				}
+				break;
+			case "?":
+				{
+					const e = await handleUserInfo(uid.slice(1));
+					e.state = 1;
+					list[i] = e;
+				}
+				break;
+			default:
+				list[i] = await handleUserInfo(uid);
+				break;
+		}
+	}
+
+	return list;
+}
+
+async function handleNewChannel(secrets: string, users: string[], name: string, mode: number): Promise<string> {
 	if (typeof secrets !== "string" || secrets.length !== 2048)
 		throw new Error("Invalid token");
 	if (!Array.isArray(users) || users.length < 2)
 		throw new Error("Invalid member list");
-	if (typeof name !== "string" || (name = name.trim()).length === 0)
+	if (typeof name !== "string" || (name = name.trim()).length < 1)
 		throw new Error("Invalid channel name");
+	if (!Number.isSafeInteger(mode) || mode < 0 || mode > 255)
+		throw new Error("Invalid channel mode");
 
 	const uid = await optGet(secretsDB, secrets);
 	if (uid == null)
@@ -1060,20 +1323,20 @@ async function handleNewChannel(secrets: string, users: string[], name: string):
 
 	const chId = "m" + Date.now().toString(36);
 
-	for (const user of users) {
-		const list = await optGet(channelsDB, user);
+	for (const uid of users) {
+		const list = await optGet(channelsDB, uid);
 		if (list == null)
-			await channelsDB.put(user, chId);
+			await channelsDB.put(uid, chId);
 		else
-			await channelsDB.put(user, list + "," + chId);
+			await channelsDB.put(uid, list + "," + chId);
 	}
 
-	await chnlInfoDB.put(chId, name + ";" + (users.length === 2 ? "d" : "g") + ";" + users.join(","));
+	await chnlInfoDB.put(chId, name + ";" + users.join(",") + ";" + mode);
 
 	return chId;
 }
 
-async function handleGetChannels(secrets: string): Promise<any> {
+async function handleGetChannels(secrets: string): Promise<any[]> {
 	if (typeof secrets !== "string" || secrets.length !== 2048)
 		throw new Error("Invalid token");
 
@@ -1081,23 +1344,23 @@ async function handleGetChannels(secrets: string): Promise<any> {
 	if (uid == null)
 		throw new Error("Invalid credentials");
 
-	const data = await optGet(channelsDB, uid);
-	if (data == null)
+	const data = await optGet(channelsDB, uid) || "";
+	if (data.length < 1)
 		return [];
 
-	const list: any[] = data.split(",", Chat.standardLimit);
+	const list: any[] = data.split(",");
 	for (let i = 0; i < list.length; i++) {
 		const id = list[i];
 
-		const info = await optGet(chnlInfoDB, id);
-		if (info == null)
-			throw new Error("Internal chat database error. Missing: " + id);
+		const info = await optGet(chnlInfoDB, id) || "";
+		if (info.length < 1)
+			throw new Error("Internal chat database error. Missing channel: " + id);
 
-		const [name, type, users] = info.split(";", 3);
-		const ulist = users.split(",", Chat.standardLimit);
+		const [name, users, mode] = info.split(";", 3);
+		const ulist = users.split(",");
 
 		{
-			const i = ulist.indexOf(uid, 0);
+			const i = ulist.indexOf(uid);
 			if (i < 0)
 				throw new Error("Internal chat database error. Missing owner UID");
 
@@ -1107,7 +1370,7 @@ async function handleGetChannels(secrets: string): Promise<any> {
 		list[i] = {
 			id: id,
 			name: name,
-			type: type,
+			mode: mode,
 			users: ulist
 		};
 	}
@@ -1115,10 +1378,10 @@ async function handleGetChannels(secrets: string): Promise<any> {
 	return list;
 }
 
-async function handleGetMessages(secrets: string, chId: string): Promise<any> {
+async function handleGetMessages(secrets: string, chId: string, bef: string | undefined, aft: string | undefined): Promise<any[]> {
 	if (typeof secrets !== "string" || secrets.length !== 2048)
 		throw new Error("Invalid token");
-	if (typeof chId !== "string" || chId.length === 0 || chId.charAt(0) !== "m")
+	if (typeof chId !== "string" || chId.length < 4 || chId[0] !== "m")
 		throw new Error("Invalid channel ID");
 
 	const uid = await optGet(secretsDB, secrets);
@@ -1128,45 +1391,59 @@ async function handleGetMessages(secrets: string, chId: string): Promise<any> {
 	const info = await optGet(chnlInfoDB, chId);
 	if (info == null)
 		throw new Error("Channel does not exist: " + chId);
-	if (info.split(";", 3)[2].split(",", Chat.standardLimit).indexOf(uid, 0) < 0)
+	if (info.split(";", 3)[1].split(",").indexOf(uid, 0) < 0)
 		throw new Error("Invalid channel access: " + chId);
 
-	return (await optGet(messagesDB, chId))?.split(",", Chat.standardLimit) || [];
-}
+	const list: any[] = [];
 
-async function handleGetMsgTexts(secrets: string, msgId: string): Promise<any> {
-	if (typeof secrets !== "string" || secrets.length !== 2048)
-		throw new Error("Invalid token");
-	if (typeof msgId !== "string" || msgId.length === 0 || msgId.charAt(0) !== "m")
-		throw new Error("Invalid message ID");
+	const msgDB = chatDB.sublevel("msg_" + chId, {
+		separator: "\0",
+		keyEncoding: "utf8",
+		valueEncoding: "utf8"
+	});
 
-	const uid = await optGet(secretsDB, secrets);
-	if (uid == null)
-		throw new Error("Invalid credentials");
+	await msgDB.open({
+		passive: false,
+		errorIfExists: false,
+		createIfMissing: true
+	});
 
-	const msg = await optGet(chatDB, msgId);
-	if (msg == null)
-		throw new Error("Message does not exist: " + msgId);
-
-	const [chId, user, text] = msg.split("\0", 3);
-
-	const chinfo = await optGet(chnlInfoDB, chId);
-	if (chinfo == null)
-		throw new Error("Channel does not exist: " + chId);
-	if (chinfo.split(";", 3)[2].split(",", Chat.standardLimit).indexOf(uid, 0) < 0)
-		throw new Error("Invalid channel access: " + chId);
-
-	const { id, vip, avatar } = await handleUserInfo(user);
-
-	return {
-		id: msgId,
-		msg: text,
-		uid: user,
-		vip: vip,
-		user: id,
-		icon: avatar,
-		files: []
+	const options: RangeOptions<string> = {
+		limit: 20,
+		reverse: true
 	};
+
+	if (typeof bef === "string") {
+		if (bef.length !== 12)
+			throw new Error("Invalid before message ID");
+
+		options.lt = bef;
+	}
+
+	if (typeof aft === "string") {
+		if (aft.length !== 12)
+			throw new Error("Invalid after message ID");
+
+		options.gt = aft;
+	}
+
+	for await (const [k, v] of msgDB.iterator(options)) {
+		const [, uid, text] = v.split("\0", 3);
+		const info = await handleUserInfo(uid);
+
+		list.push({
+			id: k,
+			uid: uid,
+			msg: text,
+			vip: info.vip,
+			user: info.id,
+			icon: info.avatar,
+			files: []
+		});
+	}
+
+	await msgDB.close();
+	return list;
 }
 
 async function handlePostMessage(secrets: string, chId: string, text: string): Promise<void> {
@@ -1234,27 +1511,36 @@ async function handlePostMessage(secrets: string, chId: string, text: string): P
 
 		await msgDB.put(msgId, uid);
 	} else {
-		const chinfo = await optGet(chnlInfoDB, chId);
-		if (chinfo == null)
+		const chInfo = await optGet(chnlInfoDB, chId);
+		if (chInfo == null)
 			throw new Error("Channel does not exist: " + chId);
 
-		const users = chinfo.split(";", 3)[2].split(",", Chat.standardLimit);
+		const users = chInfo.split(";", 3)[1].split(",");
 		if (users.indexOf(uid, 0) < 0)
 			throw new Error("Invalid channel access: " + chId);
 
-		const msgId = "m" + Date.now().toString(36);
-		await chatDB.put(msgId, chId + "\0" + uid + "\0" + text);
+		const latest = parseInt(await optGet(chatDB, chId) || "", 36) || 0;
+		const msgId = latest.toString(10).padStart(12, "0");
 
 		{
-			const msgs = await optGet(messagesDB, chId);
-			if (msgs == null)
-				await messagesDB.put(chId, msgId);
-			else
-				await messagesDB.put(chId, msgs + "," + msgId);
+			const msgDB = chatDB.sublevel("msg_" + chId, {
+				separator: "\0",
+				keyEncoding: "utf8",
+				valueEncoding: "utf8"
+			});
+			await msgDB.open({
+				passive: false,
+				errorIfExists: false,
+				createIfMissing: true
+			});
+			await msgDB.put(msgId, chId + "\0" + uid + "\0" + text);
+			await msgDB.close();
 		}
 
-		for (const user of users) {
-			const sock = sockets.get(user);
+		await chatDB.put(chId, (latest + 1).toString(36));
+
+		for (const uid of users) {
+			const sock = sockets.get(uid);
 			if (sock != null) {
 				sock.emit("msg", chId, {
 					id: msgId,
@@ -1670,18 +1956,23 @@ async function handleUpdatePayment(secrets: string, desc: string, cc: string): P
 }
 
 async function handleCount(id: any): Promise<void> {
-	if (typeof id !== "number" || !Number.isSafeInteger(id) || id < 1640995200000 || id > Date.now())
+	if (!Number.isSafeInteger(id) || id < 1640995200000 || id > Date.now())
 		throw new Error("Invalid entry ID");
 
 	id = id.toString(36);
 	count[id] = (count[id] || 0) + 1;
 }
 
-async function handleTunnel(url: string): Promise<any> {
+async function handleTunnel(url: string, mode: number): Promise<any> {
 	if (typeof url !== "string" || !url.startsWith("http") || url.length > 2048)
 		throw new Error("Invalid URL");
+	if (typeof mode !== "number" || mode < 0)
+		throw new Error("Invalid mode");
 
-	return webproxy.openSession(url, new webproxysession());
+	if (mode === 20)
+		return "https://relay.unbioctium.com/?q=" + encodeURIComponent(url);
+	else
+		return webproxy.openSession(url, new webproxysession());
 }
 
 async function handleArticles(): Promise<any> {
@@ -1694,7 +1985,7 @@ async function handleYtSearch(q: string, page: string | nul): Promise<any> {
 	if (typeof (page ||= "") !== "string")
 		throw new Error("Invalid page token");
 
-	const url = new URL("https://pipedapi.kavin.rocks/search");
+	const url = new URL("https://pipedapi.leptons.xyz/search");
 	if (page.length > 0) {
 		url.pathname = "/nextpage/search";
 		url.searchParams.set("nextpage", page);
@@ -1855,14 +2146,18 @@ function handleFetch(path: SIOPath, data: any): Promise<any> {
 			return handleChangeAvatar(data[0], data[1]);
 		case SIOPath.changePassword:
 			return handleChangePassword(data[0], data[1], data[2]);
+		case SIOPath.addfriend:
+			return handleAddFriend(data[0], data[1]);
+		case SIOPath.delfriend:
+			return handleDelFriend(data[0], data[1]);
+		case SIOPath.getfriends:
+			return handleGetFriends(data[0], data[1]);
 		case SIOPath.newchannel:
-			return handleNewChannel(data[0], data[1], data[2]);
+			return handleNewChannel(data[0], data[1], data[2], data[3]);
 		case SIOPath.getchannels:
 			return handleGetChannels(data);
 		case SIOPath.getmessages:
-			return handleGetMessages(data[0], data[1]);
-		case SIOPath.getmsgtexts:
-			return handleGetMsgTexts(data[0], data[1]);
+			return handleGetMessages(data[0], data[1], data[2], data[3]);
 		case SIOPath.postmessage:
 			return handlePostMessage(data[0], data[1], data[2]);
 		case SIOPath.postFileMessage:
@@ -1888,7 +2183,7 @@ function handleFetch(path: SIOPath, data: any): Promise<any> {
 		case SIOPath.count:
 			return handleCount(data);
 		case SIOPath.tunnel:
-			return handleTunnel(data[0]);
+			return handleTunnel(data[0], data[1]);
 		case SIOPath.articles:
 			return handleArticles();
 		case SIOPath.ytsearch:
@@ -1925,7 +2220,6 @@ async function handleSignal(signal: string) {
 		await friendsDB.close();
 		await chnlInfoDB.close();
 		await channelsDB.close();
-		await messagesDB.close();
 
 		await client.destroy();
 		await userDB.close();
@@ -2008,10 +2302,6 @@ for (const arg of args) {
 // Constants
 //////////////////////////////////////////////////
 
-const enum Chat {
-	standardLimit = 65536
-}
-
 const count = JSON.parse(fs.readFileSync("./local/count.txt", "utf-8"));
 
 const config = Object.freeze(Object.setPrototypeOf(JSON.parse(fs.readFileSync("./local/config.json", "utf-8")), null));
@@ -2044,19 +2334,10 @@ const verifyEmailTemplate = fs.readFileSync("./res/verifyemail.html", "utf-8");
 // Misc Init
 //////////////////////////////////////////////////
 
-const articles = await updateArticles(false);
+let usd2gbp: number = 1;
+let articles: any[] = [];
 
-{
-	const __update__ = async () => {
-		articles.length = 0;
-		for (const e of await updateArticles(true))
-			articles.push(e);
-
-		setTimeout(__update__, 86400000);
-	};
-
-	setTimeout(__update__, 86400000 - (Date.now() % 86400000));
-}
+tick(true); // let it go! don't add await here!
 
 const transport = nodemailer.createTransport({
 	auth: config.emailAuth,
@@ -2208,11 +2489,6 @@ const channelsDB = chatDB.sublevel("1", {
 	keyEncoding: "utf8",
 	valueEncoding: "utf8"
 });
-const messagesDB = chatDB.sublevel("3", {
-	separator: "\t",
-	keyEncoding: "utf8",
-	valueEncoding: "utf8"
-});
 
 await friendsDB.open({
 	passive: false,
@@ -2229,11 +2505,6 @@ await channelsDB.open({
 	errorIfExists: false,
 	createIfMissing: true
 });
-await messagesDB.open({
-	passive: false,
-	errorIfExists: false,
-	createIfMissing: true
-});
 
 //////////////////////////////////////////////////
 // GPU Worker
@@ -2246,7 +2517,7 @@ const llama = await getLlama({
 	build: "auto",
 	maxThreads: 16,
 	progressLogs: true,
-	usePrebuiltBinaries: false,
+	usePrebuiltBinaries: true,
 	existingPrebuiltBinaryMustMatchBuildOptions: true
 });
 const model = await llama.loadModel({
@@ -2375,9 +2646,9 @@ client.on("messageUpdate", (omsg, nmsg) => {
 const webproxy: any = new hammerhead.Proxy();
 const webproxyinfo = webproxy.server1Info = webproxy.server2Info = {
 	port: 443,
-	domain: "https://xn--e88h.giigle.cf",
+	domain: "https://x.linu.gq",
 	protocol: "https:",
-	hostname: "xn--e88h.giigle.cf",
+	hostname: "x.linu.gq",
 	cacheRequests: false,
 	crossDomainPort: 443
 };
@@ -2386,7 +2657,7 @@ webproxy.proxyOptions = {
 	cache: false,
 	port1: 443,
 	port2: 443,
-	hostname: "xn--e88h.giigle.cf",
+	hostname: "x.linu.gq",
 	disableHttp2: false,
 	developmentMode: false,
 	nativeAutomation: false
@@ -2482,11 +2753,12 @@ httpServer.on("upgrade", (req, sock, head) => {
 	}
 
 	switch (host) {
-		case "xn--e88h.giigle.cf":
-		case "xn--e88h.giigle.cf:443":
+		case "x.linu.gq":
+		case "x.linu.gq:443":
 			webproxy._onUpgradeRequest(req, sock, head, webproxyinfo);
 			break;
 		case "service.nettleweb.com":
+		case "_api-v2_.sharstonbooks.co.uk":
 		case "xn--__-api__-vw3k4a7bm.unbioctium.com":
 			if (path.startsWith("/webapi/"))
 				io.engine.handleUpgrade(req as any, sock, head);
@@ -2690,22 +2962,3 @@ process.on("uncaughtException", (error, origin) => {
 process.on("unhandledRejection", () => {
 	// ignore
 });
-
-//////////////////////////////////////////////////
-// DDNS Client Update
-//////////////////////////////////////////////////
-
-try {
-	const ipbuf = await fetchBuffer("https://ipinfo.io/ip");
-	if (ipbuf == null)
-		throw new Error("Failed to get current IP address");
-
-	const res = await fetchJSON("https://api.dynu.com/nic/clientupdate?username=fuckyougoogle&password=ilovesouth32&myipv4=" + ipbuf.toString("utf-8") + "&myipv6=no&uin=1");
-	if (res == null)
-		throw new Error("Failed to fetch DDNS client API");
-
-	if (res.statusCode !== "Good")
-		throw new Error("Remote returned error status code");
-} catch (err) {
-	console.error("DDNS Client Address Update Error: ", err);
-}

@@ -29,7 +29,7 @@
 		"node-llama-cpp": "^3.0.0-beta.46",
 		"nodemailer": "^6.9.16",
 		"socket.io": "^4.8.1",
-		"testcafe-hammerhead": "^31.7.3"
+		"testcafe-hammerhead": "^31.7.4"
 	},
 	"devDependencies": {
 		"@types/nodemailer": "^6.4.16",

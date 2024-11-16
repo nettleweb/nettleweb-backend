@@ -26,6 +26,7 @@ declare global {
 		readonly name: string;
 		readonly email: string;
 		readonly paycc: string | null;
+		readonly friends: string | null;
 		readonly paydesc: string | null;
 		readonly secrets: string;
 		readonly totpkey: string | null;
@@ -81,11 +82,11 @@ declare global {
 
 		// chat operations
 		addfriend = 24,
+		delfriend = 25,
 		getfriends = 26,
 		newchannel = 30,
 		getchannels = 27,
 		getmessages = 28,
-		getmsgtexts = 29,
 		postmessage = 8,
 		postFileMessage = 12,
 		requestmessages = 7,
