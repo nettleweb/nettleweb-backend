@@ -517,6 +517,7 @@ async function handleLogin(token) {
     await secretsDB.put(secrets, uid);
     await putUserInfo(uid, {
         id: id,
+        bio: null,
         uid: uid,
         vip: null,
         name: user.name || "",
@@ -642,6 +643,7 @@ async function handleVerifyEmail(user, code) {
             await secretsDB.put(secrets, uid);
             await putUserInfo(uid, {
                 id: user,
+                bio: null,
                 uid: uid,
                 vip: null,
                 name: "",
@@ -813,7 +815,7 @@ async function handleUserInfo(uid) {
     if (typeof uid !== "string" || uid.length < 4 || uid.length > 50)
         throw new Error("Invalid UID");
     if (uid.charAt(0) === "@")
-        uid = await optGet(idDB, uid) || "";
+        uid = await optGet(idDB, uid.slice(1)) || "";
     if (uid.length < 4)
         throw new Error("User does not exist: " + uid);
     const info = await optUserInfo(uid);
@@ -823,6 +825,7 @@ async function handleUserInfo(uid) {
     return {
         id: info.id,
         uid: info.uid,
+        bio: info.bio,
         vip: info.vip,
         avatar: fs.existsSync(avatar) ? await fs.promises.readFile(avatar) : defaultAvatar
     };
@@ -840,6 +843,7 @@ async function handleUserData(secrets) {
     return {
         id: info.id,
         uid: info.uid,
+        bio: info.bio,
         vip: info.vip,
         name: info.name,
         email: info.email,
@@ -866,10 +870,24 @@ async function handleChangeId(secrets, newId) {
     info.id = newId;
     await putUserInfo(uid, info);
 }
+async function handleChangeBio(secrets, bio) {
+    if (typeof secrets !== "string" || secrets.length !== 2048)
+        throw new Error("Invalid token");
+    if (typeof bio !== "string" || (bio = bio.trim()).length > 500)
+        throw new Error("Invalid value");
+    const uid = await optGet(secretsDB, secrets);
+    if (uid == null)
+        throw new Error("Invalid credentials");
+    const info = await optUserInfo(uid);
+    if (info == null)
+        throw new Error("Internal database error");
+    info.bio = bio;
+    await putUserInfo(uid, info);
+}
 async function handleChangeName(secrets, name) {
     if (typeof secrets !== "string" || secrets.length !== 2048)
         throw new Error("Invalid token");
-    if (typeof name !== "string" || (name = name.trim()).length < 2 || name.length > 30)
+    if (typeof name !== "string" || (name = name.trim()).length > 30)
         throw new Error("Invalid value");
     const uid = await optGet(secretsDB, secrets);
     if (uid == null)
@@ -1804,6 +1822,8 @@ function handleFetch(path, data) {
             return handleUserData(data);
         case 3 /* SIOPath.changeid */:
             return handleChangeId(data[0], data[1]);
+        case 55 /* SIOPath.changebio */:
+            return handleChangeBio(data[0], data[1]);
         case 20 /* SIOPath.changename */:
             return handleChangeName(data[0], data[1]);
         case 19 /* SIOPath.changeemail */:

@@ -22,6 +22,7 @@ declare global {
 	export interface UserInfo {
 		readonly id: string;
 		readonly uid: string;
+		readonly bio: string | null;
 		readonly vip: UserVip | null;
 		readonly name: string;
 		readonly email: string;
@@ -75,6 +76,7 @@ declare global {
 		userinfo = 1,
 		userdata = 2,
 		changeid = 3,
+		changebio = 55,
 		changename = 20,
 		changeemail = 19,
 		changeavatar = 4,
