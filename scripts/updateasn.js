@@ -1,5 +1,8 @@
 #!/bin/env node
 import fs from "fs";
+import Path from "path";
+
+const baseDir = Path.resolve(Path.dirname(import.meta.dirname));
 
 Object.defineProperty(BigInt.prototype, "toJSON", {
 	value: function () {
@@ -25,7 +28,7 @@ console.log("Updating IPv4 ASN database...");
 			data.push([BigInt(i1), BigInt(i2)]);
 	}
 
-	fs.writeFileSync("./local/ipv4asn.txt", JSON.stringify(data, void 0, "\t"), {
+	fs.writeFileSync(Path.join(baseDir, "/local/ipv4asn.txt"), JSON.stringify(data, void 0, "\t"), {
 		mode: 0o600,
 		flush: true,
 		encoding: "utf-8"
@@ -47,7 +50,7 @@ console.log("Updating IPv6 ASN database...");
 			data.push([BigInt(i1), BigInt(i2)]);
 	}
 
-	fs.writeFileSync("./local/ipv6asn.txt", JSON.stringify(data, void 0, "\t"), {
+	fs.writeFileSync(Path.join(baseDir, "/local/ipv6asn.txt"), JSON.stringify(data, void 0, "\t"), {
 		mode: 0o600,
 		flush: true,
 		encoding: "utf-8"

@@ -38,6 +38,7 @@
 	"scripts": {
 		"build": "./scripts/build.sh",
 		"start": "./scripts/start.sh",
+		"dumpcount": "./scripts/dumpcount.js",
 		"updateasn": "./scripts/updateasn.js"
 	}
 }

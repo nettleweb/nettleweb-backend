@@ -26,7 +26,7 @@ async function tick(firstTime: boolean) {
 		{
 			const res = await fetch("https://api.cloudflare.com/client/v4/zones/8b7cdd310723cd60f59fe545122f4a9c/dns_records/c3f6761b12bfe5c3507c425801f83200", {
 				body: JSON.stringify({
-					ttl: 180,
+					ttl: 300,
 					type: "A",
 					name: "mlx",
 					proxied: true,
@@ -224,22 +224,24 @@ function handleRequest(req: http.IncomingMessage, res: http.ServerResponse) {
 	switch (host) {
 		case "x.linu.gq":
 		case "x.linu.gq:443":
-			if ((headers["user-agent"] || "").startsWith("Mozilla/5.0 ") && (headers["sec-fetch-site"] === "same-origin" || headers["sec-fetch-dest"] === "embed"))
-				webproxy._onRequest(req, res, webproxyinfo);
-			else {
+			if (!(headers["user-agent"] || "").startsWith("Mozilla/5.0 ") || (headers["sec-fetch-site"] !== "same-origin" && headers["sec-fetch-dest"] !== "embed")) {
 				res.writeHead(404, "", { "Content-Type": "text/plain", "Refresh": "0;url=https://nettleweb.com/" });
 				res.end("404 Not Found", "utf-8");
+				return;
 			}
+
+			webproxy._onRequest(req, res, webproxyinfo);
 			return;
 		case "service.nettleweb.com":
 		case "_api-v2_.sharstonbooks.co.uk":
 		case "xn--__-api__-vw3k4a7bm.unbioctium.com":
-			if ((headers["user-agent"] || "").startsWith("Mozilla/5.0 ") && rawPath.startsWith("/webapi/"))
-				io.engine.handleRequest(req as any, res);
-			else {
+			if (!(headers["user-agent"] || "").startsWith("Mozilla/5.0 ") || !rawPath.startsWith("/webapi/")) {
 				res.writeHead(404, "", { "Content-Type": "text/plain" });
 				res.end("404 Not Found", "utf-8");
+				return;
 			}
+
+			io.engine.handleRequest(req as any, res);
 			return;
 		default:
 			break;
@@ -265,14 +267,152 @@ function handleRequest(req: http.IncomingMessage, res: http.ServerResponse) {
 	}
 
 	if (host === "secure.nettleweb.com") {
-		if (unsafeIP(headers["cf-connecting-ipv6"] || headers["cf-connecting-ip"]) || !(headers["user-agent"] || "").startsWith("Mozilla/5.0 ")) {
-			res.writeHead(403, "", { "Content-Type": "text/plain" });
-			res.end("403 Forbidden", "utf-8");
-			return;
-		}
-
 		const url = new URL(rawPath, "https://nettleweb.com/");
 		switch (url.pathname) {
+			case "/dyn":
+				{
+					const path = url.searchParams.get("p") || "";
+					if (path.length < 2) {
+						res.writeHead(400, "", { "Content-Type": "text/plain" });
+						res.end("400 Bad Request", "utf-8");
+						return;
+					}
+
+					switch (path) {
+						case "/":
+							res.writeHead(200, "", { "Content-Type": "text/plain" });
+							res.end(nettleTemplate
+								.replace("$KW", "nettleweb,free,online,game,games,html,html5,flash,dos,n64,nes,snes,classic,emulator,chat,store,chatgpt")
+								.replace("$DESC", "Play 3000+ free online HTML5, Flash and classic DOS games. Shop within our online store, and engage in real-time chat with our community. A one-stop platform for gaming, shopping, and socializing.")
+								.replace("$LINK", "https://nettleweb.com/")
+								.replace("$TITLE", "NettleWeb")
+								.replace("$CONTENT", "<h1>NettleWeb - A one-stop platform for gaming, shopping, and socializing</h1><p>Play over 3000 HTML5, Flash, and classic DOS games online, plus console game emulators and a community-driven game sharing platform. Join the ultimate gaming experience on NettleWeb!</p><p>Our vast collection includes a wide range of genres, from classic arcade titles to modern web-based games. Plus, with our easy-to-use game uploading and sharing features, you can play and share games with the community like never before.</p><p>And that's not all! NettleWeb also offers a range of console game emulators, so you can relive classic gaming experiences on your PC. Join our community today and discover a new world of gaming possibilities!</p><p>NettleWeb's vast library is home to games across all genres—action, adventure, puzzle, sports, and more. With HTML5, Flash, and DOS games, players can dive into everything from retro classics to innovative new titles that run seamlessly on modern browsers. For those who love console games, NettleWeb also includes a selection of emulators, offering a smooth gaming experience that captures the charm of your favorite consoles.</p>"), "utf-8");
+							break;
+						case "/apps":
+							res.writeHead(200, "", { "Content-Type": "text/plain" });
+							res.end(nettleTemplate
+								.replace("$KW", "")
+								.replace("$DESC", "")
+								.replace("$LINK", "https://nettleweb.com/apps")
+								.replace("$TITLE", "Apps - NettleWeb")
+								.replace("$CONTENT", "<h1>Apps</h1><h2>Unblocker</h2><p>A tool that enables you to access certain websites within a restricted network environment.</p><h2>YouTube Unblocked</h2><p>A private focused YouTube search client that allows you to view restricted videos as well as removing ads.</p><h2>PC Emulator</h2><p> </p><h2>Game Emulator</h2><p> </p><h2>Debug Console</h2><p> </p>"), "utf-8");
+							break;
+						case "/games":
+							{
+								let content: string = "<h1>Games</h1><div>Loading...</div>";
+								content += "<h2>Popular</h2><div>Loading...</div>";
+								content += "<h2>Trending</h2><div>Loading...</div>";
+								content += "<h2>Newly Added</h2><div>Loading...</div>";
+								content += "<h2>All Game Index</h2><br />";
+
+								for (const game of gameList)
+									content += "<div><a href=\"/" + game.date.toString(36) + "\">" + escapeHTML(game.name) + "</a></div>";
+
+								res.writeHead(200, "", { "Content-Type": "text/plain" });
+								res.end(nettleTemplate
+									.replace("$KW", "")
+									.replace("$DESC", "Play 3500+ HTML5, Flash, and classic DOS games online, plus console game emulators and a community-driven game sharing platform. Join the ultimate gaming experience on NettleWeb!")
+									.replace("$LINK", "https://nettleweb.com/games")
+									.replace("$TITLE", "Games - NettleWeb")
+									.replace("$CONTENT", content), "utf-8");
+							}
+							break;
+						case "/store":
+							res.writeHead(200, "", { "Content-Type": "text/plain" });
+							res.end(nettleTemplate
+								.replace("$KW", "")
+								.replace("$DESC", "Shop with us! NettleWeb Store is an online marketplace where buyers and sellers connect. Browse and purchase a wide variety of items from our community of users.")
+								.replace("$LINK", "https://nettleweb.com/store")
+								.replace("$TITLE", "Store - NettleWeb")
+								.replace("$CONTENT", "<h1>Store</h1><div>Loading...</div><h2>Popular</h2><div>Loading...</div><h2>Trending</h2><div>Loading...</div><h2>Newly Added</h2><div>Loading...</div>"), "utf-8");
+							break;
+						case "/video":
+							res.writeHead(200, "", { "Content-Type": "text/plain" });
+							res.end(nettleTemplate
+								.replace("$KW", "")
+								.replace("$DESC", "Upload and share short videos, like and comment on your favorite clips, and follow your favorite creators on NettleWeb Video, a free online video sharing platform where users can connect and engage with each other.")
+								.replace("$LINK", "https://nettleweb.com/video")
+								.replace("$TITLE", "Video - NettleWeb")
+								.replace("$CONTENT", "<h1>Videos</h1><div>Loading...</div><h2>Popular</h2><div>Loading...</div><h2>Trending</h2><div>Loading...</div><h2>Newly Added</h2><div>Loading...</div>"), "utf-8");
+							break;
+						default:
+							if (path.slice(0, 2) === "/@") {
+								const user = path.slice(2);
+								if (user.length <= 20) {
+									optGet(idDB, user).then((uid) => {
+										if (uid == null) {
+											res.writeHead(404, "", { "Content-Type": "text/plain" });
+											res.end("404 Not Found", "utf-8");
+											return;
+										}
+
+										res.writeHead(200, "", { "Content-Type": "text/plain" });
+										res.end(nettleTemplate
+											.replace("$KW", "")
+											.replace("$DESC", "View @" + user + "'s profile at NettleWeb; Join NettleWeb today to play, chat and share within our community!")
+											.replace("$LINK", "https://nettleweb.com/@" + user)
+											.replace("$TITLE", "NettleWeb")
+											.replace("$CONTENT", "<h1> - NettleWeb -  User Profile -- @" + user + "</h1><hr /><br /><div>Loading...</div>"), "utf-8");
+									});
+								} else {
+									res.writeHead(404, "", { "Content-Type": "text/plain" });
+									res.end("404 Not Found", "utf-8");
+								}
+								return;
+							}
+
+							if (path.slice(0, 3) === "/u/") {
+								const uid = path.slice(3);
+								if (uid.length < 50) {
+									optUserInfo(uid).then((info) => {
+										if (info == null) {
+											res.writeHead(404, "", { "Content-Type": "text/plain" });
+											res.end("404 Not Found", "utf-8");
+										} else {
+											res.writeHead(301, "", { "Content-Type": "text/plain", "Location": "/@" + info.id });
+											res.end("301 Moved Permanently", "utf-8");
+										}
+									});
+								} else {
+									res.writeHead(404, "", { "Content-Type": "text/plain" });
+									res.end("404 Not Found", "utf-8");
+								}
+								return;
+							}
+
+							if (path.indexOf(".", 1) < 0 && path.indexOf("/", 1) < 0 && path.length > 4 && path.length < 20) {
+								const id = parseInt(path.slice(1), 36);
+								if (Number.isSafeInteger(id) && id > 0) {
+									for (const game of gameList) {
+										if (game.date === id) {
+											const esn = escapeHTML(game.name);
+											const esd = escapeHTML(game.desc);
+
+											let i = Math.floor(Math.random() * (gameList.length - 7));
+											let n = "<h1>" + esn + "</h1><br /><div>Loading...</div><br /><h2>About this game</h2><p>" + esd + "</p><br /><h2>Comments</h2><div>Loading...</div><br /><h2>More Games</h2>";
+
+											for (const game of gameList.slice(i, i + 5))
+												n += "<div><a href=\"/" + game.date.toString(36) + "\">" + escapeHTML(game.name) + "</a></div>";
+
+											res.writeHead(200, "", { "Content-Type": "text/plain" });
+											res.end(nettleTemplate
+												.replace("$KW", "")
+												.replace("$DESC", "Play " + esn + " online for free at NettleWeb! No plugins/download required. " + esd.slice(0, 100) + "...")
+												.replace("$LINK", "https://nettleweb.com/" + id.toString(36))
+												.replace("$TITLE", esn + " - NettleWeb")
+												.replace("$CONTENT", n + "<br /><br /><div>Loading...</div><br />"), "utf-8");
+											return;
+										}
+									}
+								}
+							}
+
+							res.writeHead(404, "", { "Content-Type": "text/plain" });
+							res.end("404 Not Found", "utf-8");
+							break;
+					}
+				}
+				break;
 			case "/pay.xml":
 				{
 					const a1 = (url.searchParams.get("a1") || "").trim();
@@ -482,6 +622,12 @@ function handleRequest(req: http.IncomingMessage, res: http.ServerResponse) {
 	}
 }
 
+async function genID(ml?: boolean | nul): Promise<string> {
+	const latest = parseInt(await optGet(userDB, "__id_latest") || "0", 36) || 0;
+	await userDB.put("__id_latest", (latest + 1).toString(36));
+	return (ml ? latest + 1e10 : latest).toString(10);
+}
+
 async function optGet<K, V>(db: AbstractLevel<any, K, V>, key: K): Promise<V | null> {
 	try {
 		return await db.get(key);
@@ -558,7 +704,7 @@ async function handleLogin(token: string): Promise<any> {
 	}
 
 	// generate uid
-	uid = Date.now().toString(36);
+	uid = await genID();
 
 	// generate username
 	let id: string;
@@ -567,7 +713,7 @@ async function handleLogin(token: string): Promise<any> {
 		if (i >= 4)
 			id = email.slice(0, i);
 		else
-			id = "User" + Date.now().toString(16);
+			id = "user" + Date.now().toString(16);
 		while ((await optGet(idDB, id)) != null)
 			id += Math.floor(Math.random() * 36).toString(36);
 	}
@@ -589,7 +735,6 @@ async function handleLogin(token: string): Promise<any> {
 		name: user.name || "",
 		email: email,
 		paycc: null,
-		friends: null,
 		secrets: secrets,
 		paydesc: null,
 		totpkey: null,
@@ -721,7 +866,7 @@ async function handleVerifyEmail(user: string, code: string): Promise<string> {
 			const email = it.email;
 
 			// generate uid
-			const uid = Date.now().toString(10);
+			const uid = (await genID(true));
 
 			// generate account access token
 			let secrets: string = "";
@@ -740,7 +885,6 @@ async function handleVerifyEmail(user: string, code: string): Promise<string> {
 				name: "",
 				email: email,
 				paycc: null,
-				friends: null,
 				secrets: secrets,
 				paydesc: null,
 				totpkey: null,
@@ -1155,41 +1299,31 @@ async function handleAddFriend(secrets: string, fuid: string): Promise<void> {
 	const uid = await optGet(secretsDB, secrets);
 	if (uid == null)
 		throw new Error("Invalid credentials");
-
-	const info = await optUserInfo(uid);
-	if (info == null)
-		throw new Error("Internal database error");
-
-	const finfo = await optUserInfo(fuid);
-	if (finfo == null)
+	if (await optUserInfo(fuid) == null)
 		throw new Error("User does not exist: " + fuid);
 
-	const list = (info.friends || null)?.split(",") || [];
+	const list = (await optGet(friendsDB, uid) || null)?.split(",") || [];
+	const flist = (await optGet(friendsDB, fuid) || null)?.split(",") || [];
+
 	if (list.indexOf(fuid) < 0) { // check to prevent duplicates
 		const i2 = list.indexOf("?" + fuid);
 		const i3 = list.indexOf("!" + fuid);
 
 		if (i2 >= 0) { // requested, waiting to be accepted
-			if (i3 >= 0)
+			if (i3 >= 0 || flist.indexOf("?" + uid) < 0)
 				throw new Error("Internal data error");
 
 			// nothing to do here as already requested
 		} else if (i3 >= 0) { // received a request, so we are accepting it
-			const flist = (finfo.friends || null)?.split(",") || [];
 			const i = flist.indexOf("?" + uid);
-
 			if (i < 0)
 				throw new Error("Internal data error");
 
 			list[i3] = fuid;
 			flist[i] = uid;
-			(info as any).friends = list.join(",");
-			(finfo as any).friends = flist.join(",");
-
-			await putUserInfo(uid, info);
-			await putUserInfo(fuid, finfo);
+			await friendsDB.put(uid, list.join(","));
+			await friendsDB.put(fuid, flist.join(","));
 		} else { // does not exist yet in any form, so we are creating a request
-			const flist = (finfo.friends || null)?.split(",") || [];
 			for (const it of flist) {
 				switch (it) {
 					case uid:
@@ -1201,11 +1335,8 @@ async function handleAddFriend(secrets: string, fuid: string): Promise<void> {
 
 			list.push("?" + fuid);
 			flist.push("!" + uid);
-			(info as any).friends = list.join(",");
-			(finfo as any).friends = flist.join(",");
-
-			await putUserInfo(uid, info);
-			await putUserInfo(fuid, finfo);
+			await friendsDB.put(uid, list.join(","));
+			await friendsDB.put(fuid, flist.join(","));
 		}
 	}
 }
@@ -1217,16 +1348,12 @@ async function handleDelFriend(secrets: string, fuid: string): Promise<void> {
 	const uid = await optGet(secretsDB, secrets);
 	if (uid == null)
 		throw new Error("Invalid credentials");
-
-	const info = await optUserInfo(uid);
-	if (info == null)
-		throw new Error("Internal database error");
-
-	const finfo = await optUserInfo(fuid);
-	if (finfo == null)
+	if (await optUserInfo(fuid) == null)
 		throw new Error("User does not exist: " + fuid);
 
-	const list = (info.friends || null)?.split(",") || [];
+	const flist = (await optGet(friendsDB, fuid) || null)?.split(",") || [];
+	const list = (await optGet(friendsDB, uid) || null)?.split(",") || [];
+
 	const i1 = list.indexOf(fuid);
 	const i2 = list.indexOf("?" + fuid);
 	const i3 = list.indexOf("!" + fuid);
@@ -1235,50 +1362,35 @@ async function handleDelFriend(secrets: string, fuid: string): Promise<void> {
 		if (i2 >= 0 || i3 >= 0)
 			throw new Error("Internal data error");
 
-		const flist = (finfo.friends || "").split(",");
 		const i = flist.indexOf(uid);
-
 		if (i < 0)
 			throw new Error("Internal data error");
 
 		list.splice(i1, 1);
 		flist.splice(i, 1);
-		(info as any).friends = list.join(",");
-		(finfo as any).friends = flist.join(",");
-
-		await putUserInfo(uid, info);
-		await putUserInfo(fuid, finfo);
+		await friendsDB.put(uid, list.join(","));
+		await friendsDB.put(fuid, flist.join(","));
 	} else if (i2 >= 0) {
 		if (i3 >= 0)
 			throw new Error("Internal data error");
 
-		const flist = (finfo.friends || "").split(",");
 		const i = flist.indexOf("!" + uid);
-
 		if (i < 0)
 			throw new Error("Internal data error");
 
 		list.splice(i2, 1);
 		flist.splice(i, 1);
-		(info as any).friends = list.join(",");
-		(finfo as any).friends = flist.join(",");
-
-		await putUserInfo(uid, info);
-		await putUserInfo(fuid, finfo);
+		await friendsDB.put(uid, list.join(","));
+		await friendsDB.put(fuid, flist.join(","));
 	} else if (i3 >= 0) {
-		const flist = (finfo.friends || "").split(",");
 		const i = flist.indexOf("?" + uid);
-
 		if (i < 0)
 			throw new Error("Internal data error");
 
 		list.splice(i2, 1);
 		flist.splice(i, 1);
-		(info as any).friends = list.join(",");
-		(finfo as any).friends = flist.join(",");
-
-		await putUserInfo(uid, info);
-		await putUserInfo(fuid, finfo);
+		await friendsDB.put(uid, list.join(","));
+		await friendsDB.put(fuid, flist.join(","));
 	} // else nothing to do
 }
 
@@ -1292,12 +1404,8 @@ async function handleGetFriends(secrets: string, index: number): Promise<any[]> 
 	if (uid == null)
 		throw new Error("Invalid credentials");
 
-	const info = await optUserInfo(uid);
-	if (info == null)
-		throw new Error("Internal database error");
-
-	const data = info.friends || "";
-	if (data.length < 1)
+	const data = await optGet(friendsDB, uid);
+	if (data == null || data.length < 1)
 		return [];
 
 	const list = data.split(",").slice(index, index + 10);
@@ -1343,7 +1451,7 @@ async function handleNewChannel(secrets: string, users: string[], name: string, 
 	if (users.indexOf(uid) < 0)
 		throw new Error("Member list must include the owner");
 
-	const chId = "m" + Date.now().toString(36);
+	const chId = "m" + await genID();
 
 	for (const uid of users) {
 		const list = await optGet(channelsDB, uid);
@@ -1397,6 +1505,61 @@ async function handleGetChannels(secrets: string): Promise<any[]> {
 		};
 	}
 
+	return list;
+}
+
+async function handleGetComments(id: number, bef: string | undefined, aft: string | undefined): Promise<any[]> {
+	if (!Number.isSafeInteger(id) || id < 1640995200000 || id > Date.now())
+		throw new Error("Invalid entry ID");
+
+	const list: any[] = [];
+
+	const msgDB = chatDB.sublevel("com_" + id.toString(36), {
+		separator: "\0",
+		keyEncoding: "utf8",
+		valueEncoding: "utf8"
+	});
+	await msgDB.open({
+		passive: false,
+		errorIfExists: false,
+		createIfMissing: true
+	});
+
+	const options: RangeOptions<string> = {
+		limit: 20,
+		reverse: true
+	};
+
+	if (typeof bef === "string") {
+		if (bef.length !== 12)
+			throw new Error("Invalid before message ID");
+
+		options.lt = bef;
+	}
+
+	if (typeof aft === "string") {
+		if (aft.length !== 12)
+			throw new Error("Invalid after message ID");
+
+		options.gt = aft;
+	}
+
+	for await (const [k, v] of msgDB.iterator(options)) {
+		const [, uid, text] = v.split("\0", 3);
+		const info = await handleUserInfo(uid);
+
+		list.push({
+			id: k,
+			uid: uid,
+			msg: text,
+			vip: info.vip,
+			user: info.id,
+			icon: info.avatar,
+			files: []
+		});
+	}
+
+	await msgDB.close();
 	return list;
 }
 
@@ -1468,6 +1631,59 @@ async function handleGetMessages(secrets: string, chId: string, bef: string | un
 	return list;
 }
 
+async function handlePostComment(secrets: string, id: number, text: string): Promise<void> {
+	if (typeof secrets !== "string" || secrets.length !== 2048)
+		throw new Error("Invalid token");
+	if (!Number.isSafeInteger(id) || id < 1640995200000 || id > Date.now())
+		throw new Error("Invalid entry ID");
+	if (typeof text !== "string" || ((text = text.trim())).length === 0)
+		throw new Error("Invalid message content");
+
+	const uid = await optGet(secretsDB, secrets);
+	if (uid == null)
+		throw new Error("Invalid credentials");
+
+	const info = await optUserInfo(uid);
+	if (info == null)
+		throw new Error("Internal database error");
+
+	const { id: user, vip } = info;
+	const avatar = "./local/avatar/" + uid + ".jpg";
+	const channel = id.toString(36);
+	const avatarBuf = fs.existsSync(avatar) ? await fs.promises.readFile(avatar) : defaultAvatar;
+
+	const latest = parseInt(await optGet(chatDB, "_c" + channel) || "0", 36) || 0;
+	const msgId = latest.toString(10).padStart(12, "0");
+
+	{
+		const msgDB = chatDB.sublevel("com_" + channel, {
+			separator: "\0",
+			keyEncoding: "utf8",
+			valueEncoding: "utf8"
+		});
+		await msgDB.open({
+			passive: false,
+			errorIfExists: false,
+			createIfMissing: true
+		});
+		await msgDB.put(msgId, channel + "\0" + uid + "\0" + text);
+		await msgDB.close();
+
+	}
+
+	await chatDB.put("_c" + channel, (latest + 1).toString(36));
+
+	io.sockets.emit("comm", id, {
+		id: msgId,
+		msg: text,
+		uid: uid,
+		vip: vip,
+		user: user,
+		icon: avatarBuf,
+		files: []
+	});
+}
+
 async function handlePostMessage(secrets: string, chId: string, text: string): Promise<void> {
 	if (typeof secrets !== "string" || secrets.length !== 2048)
 		throw new Error("Invalid token");
@@ -1515,23 +1731,20 @@ async function handlePostMessage(secrets: string, chId: string, text: string): P
 				users: []
 			},
 		});
-		await msg.suppressEmbeds(true);
-
 		const msgId = msg.id;
 
-		for (const socket of sockets.values()) {
-			socket.emit("msg", chId, {
-				id: msgId,
-				msg: text,
-				uid: uid,
-				vip: vip,
-				user: id,
-				icon: avatarBuf,
-				files: []
-			});
-		}
-
+		await msg.suppressEmbeds(true);
 		await msgDB.put(msgId, uid);
+
+		io.sockets.emit("msg", chId, {
+			id: msgId,
+			msg: text,
+			uid: uid,
+			vip: vip,
+			user: id,
+			icon: avatarBuf,
+			files: []
+		});
 	} else {
 		const chInfo = await optGet(chnlInfoDB, chId);
 		if (chInfo == null)
@@ -1614,34 +1827,26 @@ async function handlePostFileMessage(secrets: string, chId: string, files: any[]
 			users: []
 		}
 	});
+
+	const msgId = msg.id;
+	const avatar = "./local/avatar/" + uid + ".jpg";
+
 	await msg.suppressEmbeds(true);
+	await msgDB.put(msgId, uid);
 
-	files = Array.from(msg.attachments.values(), (f) => ({
-		type: f.contentType || "application/octet-stream",
-		name: f.name,
-		url: f.url
-	}));
-
-	{
-		const { id, vip } = info;
-		const msgId = msg.id;
-		const avatar = "./local/avatar/" + uid + ".jpg";
-		const avatarBuf = fs.existsSync(avatar) ? await fs.promises.readFile(avatar) : defaultAvatar;
-
-		for (const socket of sockets.values()) {
-			socket.emit("msg", chId, {
-				id: msgId,
-				msg: "",
-				uid: uid,
-				vip: vip,
-				user: id,
-				icon: avatarBuf,
-				files: files
-			});
-		}
-
-		await msgDB.put(msgId, uid);
-	}
+	io.emit("msg", chId, {
+		id: msgId,
+		msg: "",
+		uid: uid,
+		vip: info.vip,
+		user: info.id,
+		icon: fs.existsSync(avatar) ? await fs.promises.readFile(avatar) : defaultAvatar,
+		files: Array.from(msg.attachments.values(), (f) => ({
+			type: f.contentType || "application/octet-stream",
+			name: f.name,
+			url: f.url
+		}))
+	});
 }
 
 async function handleRequestMessages(chId: string, bef: string | undefined, aft: string | undefined): Promise<any> {
@@ -1977,12 +2182,12 @@ async function handleUpdatePayment(secrets: string, desc: string, cc: string): P
 	await putUserInfo(uid, info);
 }
 
-async function handleCount(id: any): Promise<void> {
+async function handleLike(id: number): Promise<void> {
 	if (!Number.isSafeInteger(id) || id < 1640995200000 || id > Date.now())
 		throw new Error("Invalid entry ID");
 
-	id = id.toString(36);
-	count[id] = (count[id] || 0) + 1;
+	const gid = id.toString(36);
+	await likesDB.put(gid, ((parseInt(await optGet(likesDB, gid) || "0", 36) || 1) + 1).toString(36));
 }
 
 async function handleTunnel(url: string, mode: number): Promise<any> {
@@ -2016,6 +2221,27 @@ async function handleYtSearch(q: string, page: string | nul): Promise<any> {
 	url.searchParams.set("q", q || " ");
 	url.searchParams.set("filter", "videos");
 	return await fetchJSON(url);
+}
+
+async function handleGameInfo(id: number): Promise<any> {
+	if (!Number.isSafeInteger(id) || id < 1640995200000 || id > Date.now())
+		throw new Error("Invalid game ID");
+
+	for (const it of gameList) {
+		if (it.date === id) {
+			const gid = id.toString(36);
+			const info = await handleUserInfo(it.user || "anonymous");
+			const count = parseInt(await optGet(countDB, gid) || "0", 36) || 1;
+
+			info.count = count;
+			info.likes = parseInt(await optGet(likesDB, gid) || "0", 36) || 1;
+
+			await countDB.put(gid, (count + 1).toString(36));
+			return info;
+		}
+	}
+
+	throw new Error("Game does not exist: " + id);
 }
 
 async function handleEditInfo(secrets: string, id: number, name: string, tags: string, desc: string): Promise<void> {
@@ -2180,8 +2406,12 @@ function handleFetch(path: SIOPath, data: any): Promise<any> {
 			return handleNewChannel(data[0], data[1], data[2], data[3]);
 		case SIOPath.getchannels:
 			return handleGetChannels(data);
+		case SIOPath.getcomments:
+			return handleGetComments(data[0], data[1], data[2]);
 		case SIOPath.getmessages:
 			return handleGetMessages(data[0], data[1], data[2], data[3]);
+		case SIOPath.postcomment:
+			return handlePostComment(data[0], data[1], data[2]);
 		case SIOPath.postmessage:
 			return handlePostMessage(data[0], data[1], data[2]);
 		case SIOPath.postFileMessage:
@@ -2204,14 +2434,18 @@ function handleFetch(path: SIOPath, data: any): Promise<any> {
 			return handleConfirmOrder(data[0], data[1]);
 		case SIOPath.updatepayment:
 			return handleUpdatePayment(data[0], data[1], data[2]);
+		case SIOPath.like:
+			return handleLike(data);
 		case SIOPath.count:
-			return handleCount(data);
+			return Promise.resolve(); // dummy
 		case SIOPath.tunnel:
 			return handleTunnel(data[0], data[1]);
 		case SIOPath.articles:
 			return handleArticles();
 		case SIOPath.ytsearch:
 			return handleYtSearch(data[0], data[1]);
+		case SIOPath.gameinfo:
+			return handleGameInfo(data);
 		case SIOPath.uploadgame:
 			return handleUploadGame(data[0], data[1], data[2], data[3], data[4], data[5]);
 		case SIOPath.editgameinfo:
@@ -2225,12 +2459,6 @@ async function handleSignal(signal: string) {
 	if (__state__ === 0) {
 		__state__ = 1;
 
-		fs.writeFileSync("./local/count.txt", JSON.stringify(count, void 0, "\t"), {
-			mode: 0o600,
-			flush: true,
-			encoding: "utf-8"
-		});
-
 		stderr.write("\n\nReceived signal: " + signal + "\n");
 		stderr.write("Stopping services...\n");
 
@@ -2241,6 +2469,9 @@ async function handleSignal(signal: string) {
 		await bOrderDB.close();
 		await sOrderDB.close();
 		await secretsDB.close();
+
+		await countDB.close();
+		await likesDB.close();
 		await friendsDB.close();
 		await chnlInfoDB.close();
 		await channelsDB.close();
@@ -2326,8 +2557,6 @@ for (const arg of args) {
 // Constants
 //////////////////////////////////////////////////
 
-const count = JSON.parse(fs.readFileSync("./local/count.txt", "utf-8"));
-
 const config = Object.freeze(Object.setPrototypeOf(JSON.parse(fs.readFileSync("./local/config.json", "utf-8")), null));
 
 const ipv4asn = Object.freeze(JSON.parse(fs.readFileSync("./local/ipv4asn.txt", "utf-8")));
@@ -2336,7 +2565,7 @@ const ipv6asn = Object.freeze(JSON.parse(fs.readFileSync("./local/ipv6asn.txt", 
 
 const favicon = fs.readFileSync("./res/favicon.ico");
 
-const sockets: Map<string | number, Socket> = new Map();
+const sockets: Map<string | bigint, Socket> = new Map();
 
 const gameList = Object.freeze(JSON.parse(fs.readFileSync("./local/list_static.json", "utf-8")));
 
@@ -2347,6 +2576,8 @@ const emailRegex = /(?:[a-z0-9!#$%&'*+/=?^_`{|}~-]+(?:\.[a-z0-9!#$%&'*+/=?^_`{|}
 const defaultAvatar = fs.readFileSync("./res/user.png");
 
 const resetTemplate = fs.readFileSync("./res/reset.html", "utf-8");
+
+const nettleTemplate = fs.readFileSync("./res/nettle.html", "utf-8");
 
 const paymentTemplate = fs.readFileSync("./res/pay.html", "utf-8");
 
@@ -2496,8 +2727,16 @@ await chatDB.open({
 	writeBufferSize: 6291456
 });
 
-await chatDB.clear();
-
+const countDB = chatDB.sublevel("c", {
+	separator: "\t",
+	keyEncoding: "utf8",
+	valueEncoding: "utf8"
+});
+const likesDB = chatDB.sublevel("l", {
+	separator: "\t",
+	keyEncoding: "utf8",
+	valueEncoding: "utf8"
+});
 const friendsDB = chatDB.sublevel("2", {
 	separator: "\t",
 	keyEncoding: "utf8",
@@ -2514,6 +2753,16 @@ const channelsDB = chatDB.sublevel("1", {
 	valueEncoding: "utf8"
 });
 
+await countDB.open({
+	passive: false,
+	errorIfExists: false,
+	createIfMissing: true
+});
+await likesDB.open({
+	passive: false,
+	errorIfExists: false,
+	createIfMissing: true
+});
 await friendsDB.open({
 	passive: false,
 	errorIfExists: false,
@@ -2582,7 +2831,7 @@ user.setPresence({
 	shardId: 0,
 	activities: [
 		{
-			url: "https://whitespider.dev/",
+			url: "https://nettleweb.com/",
 			name: "Loading...",
 			type: discord.ActivityType.Custom,
 			state: "Online",
@@ -2607,45 +2856,33 @@ client.on("messageCreate", async (msg) => {
 		const uid = await optGet(msgDB, msgId);
 		if (uid != null) {
 			const { id, vip, avatar } = await handleUserInfo(uid);
-			const content = text.slice(text.indexOf("\n", 1) + 1);
 
-			for (const socket of sockets.values()) {
-				socket.emit("msg", channel, {
-					id: msgId,
-					msg: content,
-					uid: uid,
-					vip: vip,
-					user: id,
-					icon: avatar,
-					files: files
-				});
-			}
-		}
-	} else {
-		const user = author.username;
-		const icon = author.avatarURL({
-			size: 64,
-			extension: "jpg",
-			forceStatic: true
-		}) || "/res/user.svg";
-
-		for (const socket of sockets.values()) {
-			socket.emit("msg", channel, {
+			io.sockets.emit("msg", channel, {
 				id: msgId,
-				msg: text,
-				user: user,
-				icon: icon,
+				msg: text.slice(text.indexOf("\n", 1) + 1),
+				uid: uid,
+				vip: vip,
+				user: id,
+				icon: avatar,
 				files: files
 			});
 		}
+	} else {
+		io.sockets.emit("msg", channel, {
+			id: msgId,
+			msg: text,
+			user: author.username,
+			icon: author.avatarURL({
+				size: 64,
+				extension: "jpg",
+				forceStatic: true
+			}) || "/res/user.svg",
+			files: files
+		});
 	}
 });
 client.on("messageDelete", (msg) => {
-	const msgId = msg.id;
-	const channel = msg.channelId;
-
-	for (const socket of sockets.values())
-		socket.emit("msgdel", channel, msgId);
+	io.sockets.emit("msgdel", msg.channelId, msg.id);
 });
 client.on("messageUpdate", (omsg, nmsg) => {
 	const text = (nmsg.content || "").trim();
@@ -2653,16 +2890,11 @@ client.on("messageUpdate", (omsg, nmsg) => {
 	const author = omsg.author;
 	const channel = omsg.channelId;
 
-	if (author != null && author.id === user.id) {
-		const content = text.slice(text.indexOf("\n", 1) + 1);
-		for (const socket of sockets.values())
-			socket.emit("msgupd", channel, msgId, content);
-	} else {
-		for (const socket of sockets.values())
-			socket.emit("msgupd", channel, msgId, text);
-	}
+	if (author != null && author.id === user.id)
+		io.sockets.emit("msgupd", channel, msgId, text.slice(text.indexOf("\n", 1) + 1));
+	else
+		io.sockets.emit("msgupd", channel, msgId, text);
 });
-
 
 //////////////////////////////////////////////////
 // HTTP Server
@@ -2811,8 +3043,8 @@ io.on("connection", (socket) => {
 		return;
 	}
 
-	let socketId: string | number = Date.now();
-	let endSession: (() => void) | null;
+	let socketId: string | nul;
+	let endSession: (() => void) | nul;
 
 	socket.on("end_session", () => {
 		if (endSession != null)
@@ -2821,9 +3053,10 @@ io.on("connection", (socket) => {
 	socket.on("disconnect", () => {
 		if (endSession != null)
 			endSession();
+		if (socketId != null)
+			sockets.delete(socketId);
 
 		socket.disconnect(true);
-		sockets.delete(socketId);
 	});
 
 	socket.on("login", (token) => {
@@ -2835,7 +3068,6 @@ io.on("connection", (socket) => {
 		secretsDB.get(token).then((res) => {
 			if (typeof res === "string") {
 				socket.emit("lr", res);
-				sockets.delete(socketId);
 				sockets.set(socketId = res, socket);
 			} else socket.emit("le", "Token expired");
 		}).catch((err) => {
@@ -2965,8 +3197,6 @@ io.on("connection", (socket) => {
 		const msg = config.announce;
 		if (msg != null)
 			socket.emit("an", msg);
-
-		sockets.set(socketId, socket);
 	}
 });
 

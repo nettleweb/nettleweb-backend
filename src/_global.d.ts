@@ -27,7 +27,6 @@ declare global {
 		readonly name: string;
 		readonly email: string;
 		readonly paycc: string | null;
-		readonly friends: string | null;
 		readonly paydesc: string | null;
 		readonly secrets: string;
 		readonly totpkey: string | null;
@@ -88,6 +87,8 @@ declare global {
 		getfriends = 26,
 		newchannel = 30,
 		getchannels = 27,
+		getcomments = 58,
+		postcomment = 59,
 		getmessages = 28,
 		postmessage = 8,
 		postFileMessage = 12,
@@ -104,10 +105,12 @@ declare global {
 		updatepayment = 54,
 
 		// misc operations
+		like = 57,
 		count = 14,
 		tunnel = 41,
 		articles = 47,
 		ytsearch = 40,
+		gameinfo = 56,
 		uploadgame = 13,
 		editgameinfo = 23
 	}

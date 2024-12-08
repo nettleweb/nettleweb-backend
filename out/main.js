@@ -21,7 +21,7 @@ async function tick(firstTime) {
         {
             const res = await fetch("https://api.cloudflare.com/client/v4/zones/8b7cdd310723cd60f59fe545122f4a9c/dns_records/c3f6761b12bfe5c3507c425801f83200", {
                 body: JSON.stringify({
-                    ttl: 180,
+                    ttl: 300,
                     type: "A",
                     name: "mlx",
                     proxied: true,
@@ -191,22 +191,22 @@ function handleRequest(req, res) {
     switch (host) {
         case "x.linu.gq":
         case "x.linu.gq:443":
-            if ((headers["user-agent"] || "").startsWith("Mozilla/5.0 ") && (headers["sec-fetch-site"] === "same-origin" || headers["sec-fetch-dest"] === "embed"))
-                webproxy._onRequest(req, res, webproxyinfo);
-            else {
+            if (!(headers["user-agent"] || "").startsWith("Mozilla/5.0 ") || (headers["sec-fetch-site"] !== "same-origin" && headers["sec-fetch-dest"] !== "embed")) {
                 res.writeHead(404, "", { "Content-Type": "text/plain", "Refresh": "0;url=https://nettleweb.com/" });
                 res.end("404 Not Found", "utf-8");
+                return;
             }
+            webproxy._onRequest(req, res, webproxyinfo);
             return;
         case "service.nettleweb.com":
         case "_api-v2_.sharstonbooks.co.uk":
         case "xn--__-api__-vw3k4a7bm.unbioctium.com":
-            if ((headers["user-agent"] || "").startsWith("Mozilla/5.0 ") && rawPath.startsWith("/webapi/"))
-                io.engine.handleRequest(req, res);
-            else {
+            if (!(headers["user-agent"] || "").startsWith("Mozilla/5.0 ") || !rawPath.startsWith("/webapi/")) {
                 res.writeHead(404, "", { "Content-Type": "text/plain" });
                 res.end("404 Not Found", "utf-8");
+                return;
             }
+            io.engine.handleRequest(req, res);
             return;
         default:
             break;
@@ -230,13 +230,145 @@ function handleRequest(req, res) {
             return;
     }
     if (host === "secure.nettleweb.com") {
-        if (unsafeIP(headers["cf-connecting-ipv6"] || headers["cf-connecting-ip"]) || !(headers["user-agent"] || "").startsWith("Mozilla/5.0 ")) {
-            res.writeHead(403, "", { "Content-Type": "text/plain" });
-            res.end("403 Forbidden", "utf-8");
-            return;
-        }
         const url = new URL(rawPath, "https://nettleweb.com/");
         switch (url.pathname) {
+            case "/dyn":
+                {
+                    const path = url.searchParams.get("p") || "";
+                    if (path.length < 2) {
+                        res.writeHead(400, "", { "Content-Type": "text/plain" });
+                        res.end("400 Bad Request", "utf-8");
+                        return;
+                    }
+                    switch (path) {
+                        case "/":
+                            res.writeHead(200, "", { "Content-Type": "text/plain" });
+                            res.end(nettleTemplate
+                                .replace("$KW", "nettleweb,free,online,game,games,html,html5,flash,dos,n64,nes,snes,classic,emulator,chat,store,chatgpt")
+                                .replace("$DESC", "Play 3000+ free online HTML5, Flash and classic DOS games. Shop within our online store, and engage in real-time chat with our community. A one-stop platform for gaming, shopping, and socializing.")
+                                .replace("$LINK", "https://nettleweb.com/")
+                                .replace("$TITLE", "NettleWeb")
+                                .replace("$CONTENT", "<h1>NettleWeb - A one-stop platform for gaming, shopping, and socializing</h1><p>Play over 3000 HTML5, Flash, and classic DOS games online, plus console game emulators and a community-driven game sharing platform. Join the ultimate gaming experience on NettleWeb!</p><p>Our vast collection includes a wide range of genres, from classic arcade titles to modern web-based games. Plus, with our easy-to-use game uploading and sharing features, you can play and share games with the community like never before.</p><p>And that's not all! NettleWeb also offers a range of console game emulators, so you can relive classic gaming experiences on your PC. Join our community today and discover a new world of gaming possibilities!</p><p>NettleWeb's vast library is home to games across all genres—action, adventure, puzzle, sports, and more. With HTML5, Flash, and DOS games, players can dive into everything from retro classics to innovative new titles that run seamlessly on modern browsers. For those who love console games, NettleWeb also includes a selection of emulators, offering a smooth gaming experience that captures the charm of your favorite consoles.</p>"), "utf-8");
+                            break;
+                        case "/apps":
+                            res.writeHead(200, "", { "Content-Type": "text/plain" });
+                            res.end(nettleTemplate
+                                .replace("$KW", "")
+                                .replace("$DESC", "")
+                                .replace("$LINK", "https://nettleweb.com/apps")
+                                .replace("$TITLE", "Apps - NettleWeb")
+                                .replace("$CONTENT", "<h1>Apps</h1><h2>Unblocker</h2><p>A tool that enables you to access certain websites within a restricted network environment.</p><h2>YouTube Unblocked</h2><p>A private focused YouTube search client that allows you to view restricted videos as well as removing ads.</p><h2>PC Emulator</h2><p> </p><h2>Game Emulator</h2><p> </p><h2>Debug Console</h2><p> </p>"), "utf-8");
+                            break;
+                        case "/games":
+                            {
+                                let content = "<h1>Games</h1><div>Loading...</div>";
+                                content += "<h2>Popular</h2><div>Loading...</div>";
+                                content += "<h2>Trending</h2><div>Loading...</div>";
+                                content += "<h2>Newly Added</h2><div>Loading...</div>";
+                                content += "<h2>All Game Index</h2><br />";
+                                for (const game of gameList)
+                                    content += "<div><a href=\"/" + game.date.toString(36) + "\">" + escapeHTML(game.name) + "</a></div>";
+                                res.writeHead(200, "", { "Content-Type": "text/plain" });
+                                res.end(nettleTemplate
+                                    .replace("$KW", "")
+                                    .replace("$DESC", "Play 3500+ HTML5, Flash, and classic DOS games online, plus console game emulators and a community-driven game sharing platform. Join the ultimate gaming experience on NettleWeb!")
+                                    .replace("$LINK", "https://nettleweb.com/games")
+                                    .replace("$TITLE", "Games - NettleWeb")
+                                    .replace("$CONTENT", content), "utf-8");
+                            }
+                            break;
+                        case "/store":
+                            res.writeHead(200, "", { "Content-Type": "text/plain" });
+                            res.end(nettleTemplate
+                                .replace("$KW", "")
+                                .replace("$DESC", "Shop with us! NettleWeb Store is an online marketplace where buyers and sellers connect. Browse and purchase a wide variety of items from our community of users.")
+                                .replace("$LINK", "https://nettleweb.com/store")
+                                .replace("$TITLE", "Store - NettleWeb")
+                                .replace("$CONTENT", "<h1>Store</h1><div>Loading...</div><h2>Popular</h2><div>Loading...</div><h2>Trending</h2><div>Loading...</div><h2>Newly Added</h2><div>Loading...</div>"), "utf-8");
+                            break;
+                        case "/video":
+                            res.writeHead(200, "", { "Content-Type": "text/plain" });
+                            res.end(nettleTemplate
+                                .replace("$KW", "")
+                                .replace("$DESC", "Upload and share short videos, like and comment on your favorite clips, and follow your favorite creators on NettleWeb Video, a free online video sharing platform where users can connect and engage with each other.")
+                                .replace("$LINK", "https://nettleweb.com/video")
+                                .replace("$TITLE", "Video - NettleWeb")
+                                .replace("$CONTENT", "<h1>Videos</h1><div>Loading...</div><h2>Popular</h2><div>Loading...</div><h2>Trending</h2><div>Loading...</div><h2>Newly Added</h2><div>Loading...</div>"), "utf-8");
+                            break;
+                        default:
+                            if (path.slice(0, 2) === "/@") {
+                                const user = path.slice(2);
+                                if (user.length <= 20) {
+                                    optGet(idDB, user).then((uid) => {
+                                        if (uid == null) {
+                                            res.writeHead(404, "", { "Content-Type": "text/plain" });
+                                            res.end("404 Not Found", "utf-8");
+                                            return;
+                                        }
+                                        res.writeHead(200, "", { "Content-Type": "text/plain" });
+                                        res.end(nettleTemplate
+                                            .replace("$KW", "")
+                                            .replace("$DESC", "View @" + user + "'s profile at NettleWeb; Join NettleWeb today to play, chat and share within our community!")
+                                            .replace("$LINK", "https://nettleweb.com/@" + user)
+                                            .replace("$TITLE", "NettleWeb")
+                                            .replace("$CONTENT", "<h1> - NettleWeb -  User Profile -- @" + user + "</h1><hr /><br /><div>Loading...</div>"), "utf-8");
+                                    });
+                                }
+                                else {
+                                    res.writeHead(404, "", { "Content-Type": "text/plain" });
+                                    res.end("404 Not Found", "utf-8");
+                                }
+                                return;
+                            }
+                            if (path.slice(0, 3) === "/u/") {
+                                const uid = path.slice(3);
+                                if (uid.length < 50) {
+                                    optUserInfo(uid).then((info) => {
+                                        if (info == null) {
+                                            res.writeHead(404, "", { "Content-Type": "text/plain" });
+                                            res.end("404 Not Found", "utf-8");
+                                        }
+                                        else {
+                                            res.writeHead(301, "", { "Content-Type": "text/plain", "Location": "/@" + info.id });
+                                            res.end("301 Moved Permanently", "utf-8");
+                                        }
+                                    });
+                                }
+                                else {
+                                    res.writeHead(404, "", { "Content-Type": "text/plain" });
+                                    res.end("404 Not Found", "utf-8");
+                                }
+                                return;
+                            }
+                            if (path.indexOf(".", 1) < 0 && path.indexOf("/", 1) < 0 && path.length > 4 && path.length < 20) {
+                                const id = parseInt(path.slice(1), 36);
+                                if (Number.isSafeInteger(id) && id > 0) {
+                                    for (const game of gameList) {
+                                        if (game.date === id) {
+                                            const esn = escapeHTML(game.name);
+                                            const esd = escapeHTML(game.desc);
+                                            let i = Math.floor(Math.random() * (gameList.length - 7));
+                                            let n = "<h1>" + esn + "</h1><br /><div>Loading...</div><br /><h2>About this game</h2><p>" + esd + "</p><br /><h2>Comments</h2><div>Loading...</div><br /><h2>More Games</h2>";
+                                            for (const game of gameList.slice(i, i + 5))
+                                                n += "<div><a href=\"/" + game.date.toString(36) + "\">" + escapeHTML(game.name) + "</a></div>";
+                                            res.writeHead(200, "", { "Content-Type": "text/plain" });
+                                            res.end(nettleTemplate
+                                                .replace("$KW", "")
+                                                .replace("$DESC", "Play " + esn + " online for free at NettleWeb! No plugins/download required. " + esd.slice(0, 100) + "...")
+                                                .replace("$LINK", "https://nettleweb.com/" + id.toString(36))
+                                                .replace("$TITLE", esn + " - NettleWeb")
+                                                .replace("$CONTENT", n + "<br /><br /><div>Loading...</div><br />"), "utf-8");
+                                            return;
+                                        }
+                                    }
+                                }
+                            }
+                            res.writeHead(404, "", { "Content-Type": "text/plain" });
+                            res.end("404 Not Found", "utf-8");
+                            break;
+                    }
+                }
+                break;
             case "/pay.xml":
                 {
                     const a1 = (url.searchParams.get("a1") || "").trim();
@@ -424,6 +556,11 @@ function handleRequest(req, res) {
         res.end("301 Moved Permanently", "utf-8");
     }
 }
+async function genID(ml) {
+    const latest = parseInt(await optGet(userDB, "__id_latest") || "0", 36) || 0;
+    await userDB.put("__id_latest", (latest + 1).toString(36));
+    return (ml ? latest + 1e10 : latest).toString(10);
+}
 async function optGet(db, key) {
     try {
         return await db.get(key);
@@ -495,7 +632,7 @@ async function handleLogin(token) {
             return twoFactorTokens[info.secrets] = crypto.getRandomValues(Buffer.alloc(32)).toString("base64");
     }
     // generate uid
-    uid = Date.now().toString(36);
+    uid = await genID();
     // generate username
     let id;
     {
@@ -503,7 +640,7 @@ async function handleLogin(token) {
         if (i >= 4)
             id = email.slice(0, i);
         else
-            id = "User" + Date.now().toString(16);
+            id = "user" + Date.now().toString(16);
         while ((await optGet(idDB, id)) != null)
             id += Math.floor(Math.random() * 36).toString(36);
     }
@@ -523,7 +660,6 @@ async function handleLogin(token) {
         name: user.name || "",
         email: email,
         paycc: null,
-        friends: null,
         secrets: secrets,
         paydesc: null,
         totpkey: null,
@@ -632,7 +768,7 @@ async function handleVerifyEmail(user, code) {
             verifyEmailCodes.splice(i, 1);
             const email = it.email;
             // generate uid
-            const uid = Date.now().toString(10);
+            const uid = (await genID(true));
             // generate account access token
             let secrets = "";
             for (const n of crypto.getRandomValues(new Uint8Array(new ArrayBuffer(1024), 0, 1024)))
@@ -649,7 +785,6 @@ async function handleVerifyEmail(user, code) {
                 name: "",
                 email: email,
                 paycc: null,
-                friends: null,
                 secrets: secrets,
                 paydesc: null,
                 totpkey: null,
@@ -977,35 +1112,28 @@ async function handleAddFriend(secrets, fuid) {
     const uid = await optGet(secretsDB, secrets);
     if (uid == null)
         throw new Error("Invalid credentials");
-    const info = await optUserInfo(uid);
-    if (info == null)
-        throw new Error("Internal database error");
-    const finfo = await optUserInfo(fuid);
-    if (finfo == null)
+    if (await optUserInfo(fuid) == null)
         throw new Error("User does not exist: " + fuid);
-    const list = (info.friends || null)?.split(",") || [];
+    const list = (await optGet(friendsDB, uid) || null)?.split(",") || [];
+    const flist = (await optGet(friendsDB, fuid) || null)?.split(",") || [];
     if (list.indexOf(fuid) < 0) { // check to prevent duplicates
         const i2 = list.indexOf("?" + fuid);
         const i3 = list.indexOf("!" + fuid);
         if (i2 >= 0) { // requested, waiting to be accepted
-            if (i3 >= 0)
+            if (i3 >= 0 || flist.indexOf("?" + uid) < 0)
                 throw new Error("Internal data error");
             // nothing to do here as already requested
         }
         else if (i3 >= 0) { // received a request, so we are accepting it
-            const flist = (finfo.friends || null)?.split(",") || [];
             const i = flist.indexOf("?" + uid);
             if (i < 0)
                 throw new Error("Internal data error");
             list[i3] = fuid;
             flist[i] = uid;
-            info.friends = list.join(",");
-            finfo.friends = flist.join(",");
-            await putUserInfo(uid, info);
-            await putUserInfo(fuid, finfo);
+            await friendsDB.put(uid, list.join(","));
+            await friendsDB.put(fuid, flist.join(","));
         }
         else { // does not exist yet in any form, so we are creating a request
-            const flist = (finfo.friends || null)?.split(",") || [];
             for (const it of flist) {
                 switch (it) {
                     case uid:
@@ -1016,10 +1144,8 @@ async function handleAddFriend(secrets, fuid) {
             }
             list.push("?" + fuid);
             flist.push("!" + uid);
-            info.friends = list.join(",");
-            finfo.friends = flist.join(",");
-            await putUserInfo(uid, info);
-            await putUserInfo(fuid, finfo);
+            await friendsDB.put(uid, list.join(","));
+            await friendsDB.put(fuid, flist.join(","));
         }
     }
 }
@@ -1029,55 +1155,43 @@ async function handleDelFriend(secrets, fuid) {
     const uid = await optGet(secretsDB, secrets);
     if (uid == null)
         throw new Error("Invalid credentials");
-    const info = await optUserInfo(uid);
-    if (info == null)
-        throw new Error("Internal database error");
-    const finfo = await optUserInfo(fuid);
-    if (finfo == null)
+    if (await optUserInfo(fuid) == null)
         throw new Error("User does not exist: " + fuid);
-    const list = (info.friends || null)?.split(",") || [];
+    const flist = (await optGet(friendsDB, fuid) || null)?.split(",") || [];
+    const list = (await optGet(friendsDB, uid) || null)?.split(",") || [];
     const i1 = list.indexOf(fuid);
     const i2 = list.indexOf("?" + fuid);
     const i3 = list.indexOf("!" + fuid);
     if (i1 >= 0) {
         if (i2 >= 0 || i3 >= 0)
             throw new Error("Internal data error");
-        const flist = (finfo.friends || "").split(",");
         const i = flist.indexOf(uid);
         if (i < 0)
             throw new Error("Internal data error");
         list.splice(i1, 1);
         flist.splice(i, 1);
-        info.friends = list.join(",");
-        finfo.friends = flist.join(",");
-        await putUserInfo(uid, info);
-        await putUserInfo(fuid, finfo);
+        await friendsDB.put(uid, list.join(","));
+        await friendsDB.put(fuid, flist.join(","));
     }
     else if (i2 >= 0) {
         if (i3 >= 0)
             throw new Error("Internal data error");
-        const flist = (finfo.friends || "").split(",");
         const i = flist.indexOf("!" + uid);
         if (i < 0)
             throw new Error("Internal data error");
         list.splice(i2, 1);
         flist.splice(i, 1);
-        info.friends = list.join(",");
-        finfo.friends = flist.join(",");
-        await putUserInfo(uid, info);
-        await putUserInfo(fuid, finfo);
+        await friendsDB.put(uid, list.join(","));
+        await friendsDB.put(fuid, flist.join(","));
     }
     else if (i3 >= 0) {
-        const flist = (finfo.friends || "").split(",");
         const i = flist.indexOf("?" + uid);
         if (i < 0)
             throw new Error("Internal data error");
         list.splice(i2, 1);
         flist.splice(i, 1);
-        info.friends = list.join(",");
-        finfo.friends = flist.join(",");
-        await putUserInfo(uid, info);
-        await putUserInfo(fuid, finfo);
+        await friendsDB.put(uid, list.join(","));
+        await friendsDB.put(fuid, flist.join(","));
     } // else nothing to do
 }
 async function handleGetFriends(secrets, index) {
@@ -1088,11 +1202,8 @@ async function handleGetFriends(secrets, index) {
     const uid = await optGet(secretsDB, secrets);
     if (uid == null)
         throw new Error("Invalid credentials");
-    const info = await optUserInfo(uid);
-    if (info == null)
-        throw new Error("Internal database error");
-    const data = info.friends || "";
-    if (data.length < 1)
+    const data = await optGet(friendsDB, uid);
+    if (data == null || data.length < 1)
         return [];
     const list = data.split(",").slice(index, index + 10);
     for (let i = 0; i < list.length; i++) {
@@ -1133,7 +1244,7 @@ async function handleNewChannel(secrets, users, name, mode) {
         throw new Error("Invalid credentials");
     if (users.indexOf(uid) < 0)
         throw new Error("Member list must include the owner");
-    const chId = "m" + Date.now().toString(36);
+    const chId = "m" + await genID();
     for (const uid of users) {
         const list = await optGet(channelsDB, uid);
         if (list == null)
@@ -1174,6 +1285,50 @@ async function handleGetChannels(secrets) {
             users: ulist
         };
     }
+    return list;
+}
+async function handleGetComments(id, bef, aft) {
+    if (!Number.isSafeInteger(id) || id < 1640995200000 || id > Date.now())
+        throw new Error("Invalid entry ID");
+    const list = [];
+    const msgDB = chatDB.sublevel("com_" + id.toString(36), {
+        separator: "\0",
+        keyEncoding: "utf8",
+        valueEncoding: "utf8"
+    });
+    await msgDB.open({
+        passive: false,
+        errorIfExists: false,
+        createIfMissing: true
+    });
+    const options = {
+        limit: 20,
+        reverse: true
+    };
+    if (typeof bef === "string") {
+        if (bef.length !== 12)
+            throw new Error("Invalid before message ID");
+        options.lt = bef;
+    }
+    if (typeof aft === "string") {
+        if (aft.length !== 12)
+            throw new Error("Invalid after message ID");
+        options.gt = aft;
+    }
+    for await (const [k, v] of msgDB.iterator(options)) {
+        const [, uid, text] = v.split("\0", 3);
+        const info = await handleUserInfo(uid);
+        list.push({
+            id: k,
+            uid: uid,
+            msg: text,
+            vip: info.vip,
+            user: info.id,
+            icon: info.avatar,
+            files: []
+        });
+    }
+    await msgDB.close();
     return list;
 }
 async function handleGetMessages(secrets, chId, bef, aft) {
@@ -1230,6 +1385,50 @@ async function handleGetMessages(secrets, chId, bef, aft) {
     await msgDB.close();
     return list;
 }
+async function handlePostComment(secrets, id, text) {
+    if (typeof secrets !== "string" || secrets.length !== 2048)
+        throw new Error("Invalid token");
+    if (!Number.isSafeInteger(id) || id < 1640995200000 || id > Date.now())
+        throw new Error("Invalid entry ID");
+    if (typeof text !== "string" || ((text = text.trim())).length === 0)
+        throw new Error("Invalid message content");
+    const uid = await optGet(secretsDB, secrets);
+    if (uid == null)
+        throw new Error("Invalid credentials");
+    const info = await optUserInfo(uid);
+    if (info == null)
+        throw new Error("Internal database error");
+    const { id: user, vip } = info;
+    const avatar = "./local/avatar/" + uid + ".jpg";
+    const channel = id.toString(36);
+    const avatarBuf = fs.existsSync(avatar) ? await fs.promises.readFile(avatar) : defaultAvatar;
+    const latest = parseInt(await optGet(chatDB, "_c" + channel) || "0", 36) || 0;
+    const msgId = latest.toString(10).padStart(12, "0");
+    {
+        const msgDB = chatDB.sublevel("com_" + channel, {
+            separator: "\0",
+            keyEncoding: "utf8",
+            valueEncoding: "utf8"
+        });
+        await msgDB.open({
+            passive: false,
+            errorIfExists: false,
+            createIfMissing: true
+        });
+        await msgDB.put(msgId, channel + "\0" + uid + "\0" + text);
+        await msgDB.close();
+    }
+    await chatDB.put("_c" + channel, (latest + 1).toString(36));
+    io.sockets.emit("comm", id, {
+        id: msgId,
+        msg: text,
+        uid: uid,
+        vip: vip,
+        user: user,
+        icon: avatarBuf,
+        files: []
+    });
+}
 async function handlePostMessage(secrets, chId, text) {
     if (typeof secrets !== "string" || secrets.length !== 2048)
         throw new Error("Invalid token");
@@ -1270,20 +1469,18 @@ async function handlePostMessage(secrets, chId, text) {
                 users: []
             },
         });
-        await msg.suppressEmbeds(true);
         const msgId = msg.id;
-        for (const socket of sockets.values()) {
-            socket.emit("msg", chId, {
-                id: msgId,
-                msg: text,
-                uid: uid,
-                vip: vip,
-                user: id,
-                icon: avatarBuf,
-                files: []
-            });
-        }
+        await msg.suppressEmbeds(true);
         await msgDB.put(msgId, uid);
+        io.sockets.emit("msg", chId, {
+            id: msgId,
+            msg: text,
+            uid: uid,
+            vip: vip,
+            user: id,
+            icon: avatarBuf,
+            files: []
+        });
     }
     else {
         const chInfo = await optGet(chnlInfoDB, chId);
@@ -1356,30 +1553,23 @@ async function handlePostFileMessage(secrets, chId, files) {
             users: []
         }
     });
+    const msgId = msg.id;
+    const avatar = "./local/avatar/" + uid + ".jpg";
     await msg.suppressEmbeds(true);
-    files = Array.from(msg.attachments.values(), (f) => ({
-        type: f.contentType || "application/octet-stream",
-        name: f.name,
-        url: f.url
-    }));
-    {
-        const { id, vip } = info;
-        const msgId = msg.id;
-        const avatar = "./local/avatar/" + uid + ".jpg";
-        const avatarBuf = fs.existsSync(avatar) ? await fs.promises.readFile(avatar) : defaultAvatar;
-        for (const socket of sockets.values()) {
-            socket.emit("msg", chId, {
-                id: msgId,
-                msg: "",
-                uid: uid,
-                vip: vip,
-                user: id,
-                icon: avatarBuf,
-                files: files
-            });
-        }
-        await msgDB.put(msgId, uid);
-    }
+    await msgDB.put(msgId, uid);
+    io.emit("msg", chId, {
+        id: msgId,
+        msg: "",
+        uid: uid,
+        vip: info.vip,
+        user: info.id,
+        icon: fs.existsSync(avatar) ? await fs.promises.readFile(avatar) : defaultAvatar,
+        files: Array.from(msg.attachments.values(), (f) => ({
+            type: f.contentType || "application/octet-stream",
+            name: f.name,
+            url: f.url
+        }))
+    });
 }
 async function handleRequestMessages(chId, bef, aft) {
     if (typeof chId !== "string" || chId.length === 0)
@@ -1661,11 +1851,11 @@ async function handleUpdatePayment(secrets, desc, cc) {
     info.paydesc = desc;
     await putUserInfo(uid, info);
 }
-async function handleCount(id) {
+async function handleLike(id) {
     if (!Number.isSafeInteger(id) || id < 1640995200000 || id > Date.now())
         throw new Error("Invalid entry ID");
-    id = id.toString(36);
-    count[id] = (count[id] || 0) + 1;
+    const gid = id.toString(36);
+    await likesDB.put(gid, ((parseInt(await optGet(likesDB, gid) || "0", 36) || 1) + 1).toString(36));
 }
 async function handleTunnel(url, mode) {
     if (typeof url !== "string" || !url.startsWith("http") || url.length > 2048)
@@ -1693,6 +1883,22 @@ async function handleYtSearch(q, page) {
     url.searchParams.set("q", q || " ");
     url.searchParams.set("filter", "videos");
     return await fetchJSON(url);
+}
+async function handleGameInfo(id) {
+    if (!Number.isSafeInteger(id) || id < 1640995200000 || id > Date.now())
+        throw new Error("Invalid game ID");
+    for (const it of gameList) {
+        if (it.date === id) {
+            const gid = id.toString(36);
+            const info = await handleUserInfo(it.user || "anonymous");
+            const count = parseInt(await optGet(countDB, gid) || "0", 36) || 1;
+            info.count = count;
+            info.likes = parseInt(await optGet(likesDB, gid) || "0", 36) || 1;
+            await countDB.put(gid, (count + 1).toString(36));
+            return info;
+        }
+    }
+    throw new Error("Game does not exist: " + id);
 }
 async function handleEditInfo(secrets, id, name, tags, desc) {
     if (typeof secrets !== "string" || secrets.length !== 2048)
@@ -1842,8 +2048,12 @@ function handleFetch(path, data) {
             return handleNewChannel(data[0], data[1], data[2], data[3]);
         case 27 /* SIOPath.getchannels */:
             return handleGetChannels(data);
+        case 58 /* SIOPath.getcomments */:
+            return handleGetComments(data[0], data[1], data[2]);
         case 28 /* SIOPath.getmessages */:
             return handleGetMessages(data[0], data[1], data[2], data[3]);
+        case 59 /* SIOPath.postcomment */:
+            return handlePostComment(data[0], data[1], data[2]);
         case 8 /* SIOPath.postmessage */:
             return handlePostMessage(data[0], data[1], data[2]);
         case 12 /* SIOPath.postFileMessage */:
@@ -1866,14 +2076,18 @@ function handleFetch(path, data) {
             return handleConfirmOrder(data[0], data[1]);
         case 54 /* SIOPath.updatepayment */:
             return handleUpdatePayment(data[0], data[1], data[2]);
+        case 57 /* SIOPath.like */:
+            return handleLike(data);
         case 14 /* SIOPath.count */:
-            return handleCount(data);
+            return Promise.resolve(); // dummy
         case 41 /* SIOPath.tunnel */:
             return handleTunnel(data[0], data[1]);
         case 47 /* SIOPath.articles */:
             return handleArticles();
         case 40 /* SIOPath.ytsearch */:
             return handleYtSearch(data[0], data[1]);
+        case 56 /* SIOPath.gameinfo */:
+            return handleGameInfo(data);
         case 13 /* SIOPath.uploadgame */:
             return handleUploadGame(data[0], data[1], data[2], data[3], data[4], data[5]);
         case 23 /* SIOPath.editgameinfo */:
@@ -1885,11 +2099,6 @@ function handleFetch(path, data) {
 async function handleSignal(signal) {
     if (__state__ === 0) {
         __state__ = 1;
-        fs.writeFileSync("./local/count.txt", JSON.stringify(count, void 0, "\t"), {
-            mode: 0o600,
-            flush: true,
-            encoding: "utf-8"
-        });
         stderr.write("\n\nReceived signal: " + signal + "\n");
         stderr.write("Stopping services...\n");
         await idDB.close();
@@ -1899,6 +2108,8 @@ async function handleSignal(signal) {
         await bOrderDB.close();
         await sOrderDB.close();
         await secretsDB.close();
+        await countDB.close();
+        await likesDB.close();
         await friendsDB.close();
         await chnlInfoDB.close();
         await channelsDB.close();
@@ -1971,7 +2182,6 @@ for (const arg of args) {
 //////////////////////////////////////////////////
 // Constants
 //////////////////////////////////////////////////
-const count = JSON.parse(fs.readFileSync("./local/count.txt", "utf-8"));
 const config = Object.freeze(Object.setPrototypeOf(JSON.parse(fs.readFileSync("./local/config.json", "utf-8")), null));
 const ipv4asn = Object.freeze(JSON.parse(fs.readFileSync("./local/ipv4asn.txt", "utf-8")));
 const ipv6asn = Object.freeze(JSON.parse(fs.readFileSync("./local/ipv6asn.txt", "utf-8")));
@@ -1982,6 +2192,7 @@ const userRegex = /^[\-a-z0-9]+$/;
 const emailRegex = /(?:[a-z0-9!#$%&'*+/=?^_`{|}~-]+(?:\.[a-z0-9!#$%&'*+/=?^_`{|}~-]+)*|"(?:[\x01-\x08\x0b\x0c\x0e-\x1f\x21\x23-\x5b\x5d-\x7f]|\\[\x01-\x09\x0b\x0c\x0e-\x7f])*")@(?:(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z0-9](?:[a-z0-9-]*[a-z0-9])?|\[(?:(?:(2(5[0-5]|[0-4][0-9])|1[0-9][0-9]|[1-9]?[0-9]))\.){3}(?:(2(5[0-5]|[0-4][0-9])|1[0-9][0-9]|[1-9]?[0-9])|[a-z0-9-]*[a-z0-9]:(?:[\x01-\x08\x0b\x0c\x0e-\x1f\x21-\x5a\x53-\x7f]|\\[\x01-\x09\x0b\x0c\x0e-\x7f])+)\])/;
 const defaultAvatar = fs.readFileSync("./res/user.png");
 const resetTemplate = fs.readFileSync("./res/reset.html", "utf-8");
+const nettleTemplate = fs.readFileSync("./res/nettle.html", "utf-8");
 const paymentTemplate = fs.readFileSync("./res/pay.html", "utf-8");
 const resetEmailTemplate = fs.readFileSync("./res/resetemail.html", "utf-8");
 const verifyEmailTemplate = fs.readFileSync("./res/verifyemail.html", "utf-8");
@@ -2103,7 +2314,16 @@ await chatDB.open({
     multithreading: false,
     writeBufferSize: 6291456
 });
-await chatDB.clear();
+const countDB = chatDB.sublevel("c", {
+    separator: "\t",
+    keyEncoding: "utf8",
+    valueEncoding: "utf8"
+});
+const likesDB = chatDB.sublevel("l", {
+    separator: "\t",
+    keyEncoding: "utf8",
+    valueEncoding: "utf8"
+});
 const friendsDB = chatDB.sublevel("2", {
     separator: "\t",
     keyEncoding: "utf8",
@@ -2118,6 +2338,16 @@ const channelsDB = chatDB.sublevel("1", {
     separator: "\t",
     keyEncoding: "utf8",
     valueEncoding: "utf8"
+});
+await countDB.open({
+    passive: false,
+    errorIfExists: false,
+    createIfMissing: true
+});
+await likesDB.open({
+    passive: false,
+    errorIfExists: false,
+    createIfMissing: true
 });
 await friendsDB.open({
     passive: false,
@@ -2180,7 +2410,7 @@ user.setPresence({
     shardId: 0,
     activities: [
         {
-            url: "https://whitespider.dev/",
+            url: "https://nettleweb.com/",
             name: "Loading...",
             type: discord.ActivityType.Custom,
             state: "Online",
@@ -2202,58 +2432,43 @@ client.on("messageCreate", async (msg) => {
         const uid = await optGet(msgDB, msgId);
         if (uid != null) {
             const { id, vip, avatar } = await handleUserInfo(uid);
-            const content = text.slice(text.indexOf("\n", 1) + 1);
-            for (const socket of sockets.values()) {
-                socket.emit("msg", channel, {
-                    id: msgId,
-                    msg: content,
-                    uid: uid,
-                    vip: vip,
-                    user: id,
-                    icon: avatar,
-                    files: files
-                });
-            }
-        }
-    }
-    else {
-        const user = author.username;
-        const icon = author.avatarURL({
-            size: 64,
-            extension: "jpg",
-            forceStatic: true
-        }) || "/res/user.svg";
-        for (const socket of sockets.values()) {
-            socket.emit("msg", channel, {
+            io.sockets.emit("msg", channel, {
                 id: msgId,
-                msg: text,
-                user: user,
-                icon: icon,
+                msg: text.slice(text.indexOf("\n", 1) + 1),
+                uid: uid,
+                vip: vip,
+                user: id,
+                icon: avatar,
                 files: files
             });
         }
     }
+    else {
+        io.sockets.emit("msg", channel, {
+            id: msgId,
+            msg: text,
+            user: author.username,
+            icon: author.avatarURL({
+                size: 64,
+                extension: "jpg",
+                forceStatic: true
+            }) || "/res/user.svg",
+            files: files
+        });
+    }
 });
 client.on("messageDelete", (msg) => {
-    const msgId = msg.id;
-    const channel = msg.channelId;
-    for (const socket of sockets.values())
-        socket.emit("msgdel", channel, msgId);
+    io.sockets.emit("msgdel", msg.channelId, msg.id);
 });
 client.on("messageUpdate", (omsg, nmsg) => {
     const text = (nmsg.content || "").trim();
     const msgId = omsg.id;
     const author = omsg.author;
     const channel = omsg.channelId;
-    if (author != null && author.id === user.id) {
-        const content = text.slice(text.indexOf("\n", 1) + 1);
-        for (const socket of sockets.values())
-            socket.emit("msgupd", channel, msgId, content);
-    }
-    else {
-        for (const socket of sockets.values())
-            socket.emit("msgupd", channel, msgId, text);
-    }
+    if (author != null && author.id === user.id)
+        io.sockets.emit("msgupd", channel, msgId, text.slice(text.indexOf("\n", 1) + 1));
+    else
+        io.sockets.emit("msgupd", channel, msgId, text);
 });
 //////////////////////////////////////////////////
 // HTTP Server
@@ -2384,7 +2599,7 @@ io.on("connection", (socket) => {
         socket.disconnect(true);
         return;
     }
-    let socketId = Date.now();
+    let socketId;
     let endSession;
     socket.on("end_session", () => {
         if (endSession != null)
@@ -2393,8 +2608,9 @@ io.on("connection", (socket) => {
     socket.on("disconnect", () => {
         if (endSession != null)
             endSession();
+        if (socketId != null)
+            sockets.delete(socketId);
         socket.disconnect(true);
-        sockets.delete(socketId);
     });
     socket.on("login", (token) => {
         if (typeof token !== "string" || token.length !== 2048) {
@@ -2404,7 +2620,6 @@ io.on("connection", (socket) => {
         secretsDB.get(token).then((res) => {
             if (typeof res === "string") {
                 socket.emit("lr", res);
-                sockets.delete(socketId);
                 sockets.set(socketId = res, socket);
             }
             else
@@ -2524,7 +2739,6 @@ io.on("connection", (socket) => {
         const msg = config.announce;
         if (msg != null)
             socket.emit("an", msg);
-        sockets.set(socketId, socket);
     }
 });
 //////////////////////////////////////////////////
