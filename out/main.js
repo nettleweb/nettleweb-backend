@@ -298,7 +298,7 @@ function handleRequest(req, res) {
                         default:
                             if (path.slice(0, 2) === "/@") {
                                 const user = path.slice(2);
-                                if (user.length <= 20) {
+                                if (user.length <= 50) {
                                     optGet(idDB, user).then((uid) => {
                                         if (uid == null) {
                                             res.writeHead(404, "", { "Content-Type": "text/plain" });
@@ -638,9 +638,9 @@ async function handleLogin(token) {
     {
         const i = email.indexOf("@", 4);
         if (i >= 4)
-            id = email.slice(0, i);
+            id = email.slice(0, Math.min(i, 20));
         else
-            id = "user" + Date.now().toString(16);
+            id = email.slice(0, i) + Date.now().toString(36);
         while ((await optGet(idDB, id)) != null)
             id += Math.floor(Math.random() * 36).toString(36);
     }
@@ -947,11 +947,11 @@ async function handleDisableTwoFactor(secrets, otp) {
     await putUserInfo(uid, info);
 }
 async function handleUserInfo(uid) {
-    if (typeof uid !== "string" || uid.length < 4 || uid.length > 50)
+    if (typeof uid !== "string" || uid.length < 1 || uid.length > 50)
         throw new Error("Invalid UID");
     if (uid.charAt(0) === "@")
         uid = await optGet(idDB, uid.slice(1)) || "";
-    if (uid.length < 4)
+    if (uid.length < 1)
         throw new Error("User does not exist: " + uid);
     const info = await optUserInfo(uid);
     if (info == null)
@@ -2528,11 +2528,9 @@ const io = new Server(httpServer, {
     cors: {
         origin: "*",
         maxAge: 7200,
-        methods: ["GET", "HEAD"],
-        credentials: false,
-        preflightContinue: true,
-        optionsSuccessStatus: 200
+        methods: ["GET", "HEAD"]
     },
+    transports: ["polling", "websocket"],
     pingTimeout: 10000,
     pingInterval: 15000,
     connectTimeout: 20000,
