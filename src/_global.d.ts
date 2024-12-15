@@ -60,6 +60,14 @@ declare global {
 		readonly files: MessageFile[];
 	}
 
+	export const enum NotifType {
+		rawtext = 0,
+		message = 1,
+		mention = 2,
+		mentionc = 3,
+		addfriend = 4
+	}
+
 	export const enum SIOPath {
 		// basic account operations
 		login = 0,
@@ -89,11 +97,14 @@ declare global {
 		getchannels = 27,
 		getcomments = 58,
 		postcomment = 59,
+		editcomment = 61,
 		getmessages = 28,
 		postmessage = 8,
+		editmessage = 62,
 		postFileMessage = 12,
 		requestmessages = 7,
 		requestchannels = 22,
+		getnotifications = 60,
 
 		// shop operations
 		store = 48,
