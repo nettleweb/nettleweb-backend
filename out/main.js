@@ -5,16 +5,16 @@ import https from "https";
 import eiows from "eiows";
 import crypto from "crypto";
 import process from "process";
-import AsyncLock from "./AsyncLock.js";
 import subprocess from "child_process";
+import hammerhead from "testcafe-hammerhead";
 import * as discord from "discord.js";
 import * as nodemailer from "nodemailer";
 import { Server } from "socket.io";
 import { Server as Engine } from "engine.io";
 import { getLlama } from "node-llama-cpp";
 import { ClassicLevel } from "classic-level";
-import hammerhead from "testcafe-hammerhead";
 import Base32 from "./Base32.js";
+import AsyncLock from "./AsyncLock.js";
 async function tick(firstTime) {
     // DDNS Client
     try {
@@ -257,10 +257,19 @@ function handleRequest(req, res) {
                             res.writeHead(200, "", { "Content-Type": "text/plain" });
                             res.end(nettleTemplate
                                 .replace("$KW", "")
-                                .replace("$DESC", "")
+                                .replace("$DESC", "Discover a treasure trove of useful tools and apps, including unblocker, game emulators, PC emulators, and private search engines. Explore the website for a variety of online resources and features.")
                                 .replace("$LINK", "https://nettleweb.com/apps")
-                                .replace("$TITLE", "Apps - NettleWeb")
+                                .replace("$TITLE", "NettleWeb Apps")
                                 .replace("$CONTENT", "<h1>Apps</h1><h2>Unblocker</h2><p>A tool that enables you to access certain websites within a restricted network environment.</p><h2>YouTube Unblocked</h2><p>A private focused YouTube search client that allows you to view restricted videos as well as removing ads.</p><h2>PC Emulator</h2><p> </p><h2>Game Emulator</h2><p> </p><h2>Debug Console</h2><p> </p>"), "utf-8");
+                            break;
+                        case "/shop":
+                            res.writeHead(200, "", { "Content-Type": "text/plain" });
+                            res.end(nettleTemplate
+                                .replace("$KW", "")
+                                .replace("$DESC", "Shop with us! NettleWeb Store is an online marketplace where buyers and sellers connect. Browse and purchase a wide variety of items from our community of users.")
+                                .replace("$LINK", "https://nettleweb.com/shop")
+                                .replace("$TITLE", "NettleWeb Store")
+                                .replace("$CONTENT", "<h1>Store</h1><div>Loading...</div><h2>Popular</h2><div>Loading...</div><h2>Trending</h2><div>Loading...</div><h2>Newly Added</h2><div>Loading...</div>"), "utf-8");
                             break;
                         case "/games":
                             {
@@ -276,26 +285,17 @@ function handleRequest(req, res) {
                                     .replace("$KW", "")
                                     .replace("$DESC", "Play 3500+ HTML5, Flash, and classic DOS games online, plus console game emulators and a community-driven game sharing platform. Join the ultimate gaming experience on NettleWeb!")
                                     .replace("$LINK", "https://nettleweb.com/games")
-                                    .replace("$TITLE", "Games - NettleWeb")
+                                    .replace("$TITLE", "NettleWeb Games")
                                     .replace("$CONTENT", content), "utf-8");
                             }
                             break;
-                        case "/store":
+                        case "/videos":
                             res.writeHead(200, "", { "Content-Type": "text/plain" });
                             res.end(nettleTemplate
                                 .replace("$KW", "")
-                                .replace("$DESC", "Shop with us! NettleWeb Store is an online marketplace where buyers and sellers connect. Browse and purchase a wide variety of items from our community of users.")
-                                .replace("$LINK", "https://nettleweb.com/store")
-                                .replace("$TITLE", "Store - NettleWeb")
-                                .replace("$CONTENT", "<h1>Store</h1><div>Loading...</div><h2>Popular</h2><div>Loading...</div><h2>Trending</h2><div>Loading...</div><h2>Newly Added</h2><div>Loading...</div>"), "utf-8");
-                            break;
-                        case "/video":
-                            res.writeHead(200, "", { "Content-Type": "text/plain" });
-                            res.end(nettleTemplate
-                                .replace("$KW", "")
-                                .replace("$DESC", "Upload and share short videos, like and comment on your favorite clips, and follow your favorite creators on NettleWeb Video, a free online video sharing platform where users can connect and engage with each other.")
-                                .replace("$LINK", "https://nettleweb.com/video")
-                                .replace("$TITLE", "Video - NettleWeb")
+                                .replace("$DESC", "Watch and stream videos on NettleWeb, featuring a vast collection of user-uploaded content, including music, movies, and TV shows. Explore and get information about videos from other sites, all in one place!")
+                                .replace("$LINK", "https://nettleweb.com/videos")
+                                .replace("$TITLE", "NettleWeb Videos")
                                 .replace("$CONTENT", "<h1>Videos</h1><div>Loading...</div><h2>Popular</h2><div>Loading...</div><h2>Trending</h2><div>Loading...</div><h2>Newly Added</h2><div>Loading...</div>"), "utf-8");
                             break;
                         default:
@@ -550,8 +550,8 @@ function handleRequest(req, res) {
                                 info.password = pas;
                                 await putUserInfo(uid, info);
                             })().then(() => {
-                                res.writeHead(301, "", { "Content-Type": "text/plain", "Location": "https://nettleweb.com/" });
-                                res.end("301 Moved Permanently", "utf-8");
+                                res.writeHead(200, "", { "Content-Type": "text/plain", "Refresh": "0;url=https://nettleweb.com/" });
+                                res.end("Success!", "utf-8");
                             }).catch((err) => {
                                 console.error("password reset handler error: ", err);
                                 res.writeHead(500, "", { "Content-Type": "text/plain" });
@@ -579,7 +579,7 @@ function handleRequest(req, res) {
         }
     }
     else {
-        res.writeHead(301, "", { "Content-Type": "text/plain", "Location": host.endsWith(".unbioctium.com") ? "https://unbioctium.com/" : "https://nettleweb.com/" });
+        res.writeHead(301, "", { "Content-Type": "text/plain", "Location": "https://nettleweb.com/" });
         res.end("301 Moved Permanently", "utf-8");
     }
 }
@@ -2254,6 +2254,41 @@ async function handleUpdatePayment(secrets, desc, cc) {
     info.paydesc = desc;
     await putUserInfo(uid, info);
 }
+async function handleYtSearch(q, page, sort, filter) {
+    if (typeof q !== "string" || q.length > 100)
+        throw new Error("Invalid query string");
+    if (typeof page !== "string")
+        throw new Error("Invalid page token");
+    if (typeof sort !== "string")
+        throw new Error("Invalid sort options");
+    if (typeof filter !== "string")
+        throw new Error("Invalid search filter");
+    const url = new URL("/search", config.ytProxy);
+    url.searchParams.set("q", q || " ");
+    url.searchParams.set("p", page);
+    url.searchParams.set("s", sort);
+    url.searchParams.set("f", filter);
+    const res = await fetchJSON(url);
+    if (res == null)
+        throw new Error("API server returned error response");
+    return res;
+}
+async function handleYtStream(vurl) {
+    if (typeof vurl !== "string" || vurl.length < 4)
+        throw new Error("Invalid video URL");
+    const url = new URL("/stream", config.ytProxy);
+    url.searchParams.set("u", vurl);
+    const res = await fetchJSON(url);
+    if (res == null)
+        throw new Error("API server returned error response");
+    return res;
+}
+async function handleYtTrending() {
+    const res = await fetchJSON(new URL("/trending", config.ytProxy));
+    if (res == null)
+        throw new Error("API server returned error response");
+    return res;
+}
 async function handleLike(id) {
     if (!Number.isSafeInteger(id) || id < 1640995200000 || id > Date.now())
         throw new Error("Invalid entry ID");
@@ -2272,20 +2307,6 @@ async function handleTunnel(url, mode) {
 }
 async function handleArticles() {
     return articles;
-}
-async function handleYtSearch(q, page) {
-    if (typeof q !== "string" || q.length > 100)
-        throw new Error("Invalid query string");
-    if (typeof (page ||= "") !== "string")
-        throw new Error("Invalid page token");
-    const url = new URL("https://pipedapi.leptons.xyz/search");
-    if (page.length > 0) {
-        url.pathname = "/nextpage/search";
-        url.searchParams.set("nextpage", page);
-    }
-    url.searchParams.set("q", q || " ");
-    url.searchParams.set("filter", "videos");
-    return await fetchJSON(url);
 }
 async function handleGameInfo(id) {
     if (!Number.isSafeInteger(id) || id < 1640995200000 || id > Date.now())
@@ -2502,14 +2523,18 @@ function handleFetch(path, data) {
             return handleConfirmOrder(data[0], data[1]);
         case 54 /* SIOPath.updatepayment */:
             return handleUpdatePayment(data[0], data[1], data[2]);
+        case 40 /* SIOPath.ytsearch */:
+            return handleYtSearch(data[0], data[1], data[2], data[3]);
+        case 63 /* SIOPath.ytstream */:
+            return handleYtStream(data);
+        case 65 /* SIOPath.yttrending */:
+            return handleYtTrending();
         case 57 /* SIOPath.like */:
             return handleLike(data);
         case 41 /* SIOPath.tunnel */:
             return handleTunnel(data[0], data[1]);
         case 47 /* SIOPath.articles */:
             return handleArticles();
-        case 40 /* SIOPath.ytsearch */:
-            return handleYtSearch(data[0], data[1]);
         case 56 /* SIOPath.gameinfo */:
             return handleGameInfo(data);
         case 13 /* SIOPath.uploadgame */:
@@ -2928,7 +2953,7 @@ client.on("messageUpdate", (omsg, nmsg) => {
         io.sockets.emit("msgupd", channel, msgId, text);
 });
 //////////////////////////////////////////////////
-// HTTP Server
+// HTTP Proxy Agents
 //////////////////////////////////////////////////
 const webproxy = new hammerhead.Proxy();
 const webproxyinfo = webproxy.server1Info = webproxy.server2Info = {

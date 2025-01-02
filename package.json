@@ -26,16 +26,17 @@
 	"dependencies": {
 		"abstract-level": "^2.0.2",
 		"classic-level": "^2.0.0",
-		"discord.js": "^14.16.3",
+		"discord.js": "^14.17.2",
 		"eiows": "^7.1.2",
 		"engine.io": "^6.6.2",
-		"node-llama-cpp": "^3.3.1",
+		"node-llama-cpp": "^3.3.2",
 		"nodemailer": "^6.9.16",
 		"socket.io": "^4.8.1",
+		"socks-proxy-agent": "^8.0.5",
 		"testcafe-hammerhead": "^31.7.4"
 	},
 	"devDependencies": {
-		"@types/node": "^22.10.2",
+		"@types/node": "^22.10.3",
 		"@types/nodemailer": "^6.4.17",
 		"typescript": "^5.7.2"
 	},
@@ -43,6 +44,7 @@
 		"build": "./scripts/build.sh",
 		"start": "./scripts/start.sh",
 		"dumpcount": "./scripts/dumpcount.js",
+		"llamainit": "./scripts/llamainit.js",
 		"updateasn": "./scripts/updateasn.js"
 	}
 }

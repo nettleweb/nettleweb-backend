@@ -115,12 +115,15 @@ declare global {
 		confirmorder = 53,
 		updatepayment = 54,
 
+		// ytproxy
+		ytsearch = 40,
+		ytstream = 63,
+		yttrending = 65,
+
 		// misc operations
 		like = 57,
 		tunnel = 41,
-		buffer = 63,
 		articles = 47,
-		ytsearch = 40,
 		gameinfo = 56,
 		uploadgame = 13,
 		uploadgame2 = 64,
