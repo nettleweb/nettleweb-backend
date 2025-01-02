@@ -1,4 +1,4 @@
-/local
-/node_modules
+/local/
+/node_modules/
+/pnpm-lock.yaml
 /package-lock.json
-/static/_

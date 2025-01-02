@@ -6,6 +6,7 @@ import eiows from "eiows";
 import crypto from "crypto";
 import process from "process";
 import AsyncLock from "./AsyncLock.js";
+import subprocess from "child_process";
 import * as discord from "discord.js";
 import * as nodemailer from "nodemailer";
 import { Server } from "socket.io";
@@ -31,6 +32,7 @@ async function tick(firstTime) {
                     comment: "Updated automatically by Cloudflare DDNS client"
                 }, void 0, "\t"),
                 method: "PUT",
+                signal: AbortSignal.timeout(10000),
                 headers: {
                     "Accept": "application/json",
                     "X-Auth-Key": config.cfAuthKey,
@@ -202,7 +204,6 @@ function handleRequest(req, res) {
             return;
         case "service.nettleweb.com":
         case "_api-v2_.sharstonbooks.co.uk":
-        case "xn--__-api__-vw3k4a7bm.unbioctium.com":
             if (!(headers["user-agent"] || "").startsWith("Mozilla/5.0 ") || !rawPath.startsWith("/webapi/")) {
                 res.writeHead(404, "", { "Content-Type": "text/plain" });
                 res.end("404 Not Found", "utf-8");
@@ -237,7 +238,7 @@ function handleRequest(req, res) {
             case "/dyn":
                 {
                     const path = url.searchParams.get("p") || "";
-                    if (path.length < 2) {
+                    if (path.length < 1) {
                         res.writeHead(400, "", { "Content-Type": "text/plain" });
                         res.end("400 Bad Request", "utf-8");
                         return;
@@ -247,7 +248,7 @@ function handleRequest(req, res) {
                             res.writeHead(200, "", { "Content-Type": "text/plain" });
                             res.end(nettleTemplate
                                 .replace("$KW", "nettleweb,free,online,game,games,html,html5,flash,dos,n64,nes,snes,classic,emulator,chat,store,chatgpt")
-                                .replace("$DESC", "Play 3000+ free online HTML5, Flash and classic DOS games. Shop within our online store, and engage in real-time chat with our community. A one-stop platform for gaming, shopping, and socializing.")
+                                .replace("$DESC", "Play free online games, watch exclusive videos, and interact with a community that values your privacy. Explore our collection of HTML5, Flash, and classic games, engage in live chat, and enjoy a social experience without the snooping.")
                                 .replace("$LINK", "https://nettleweb.com/")
                                 .replace("$TITLE", "NettleWeb")
                                 .replace("$CONTENT", "<h1>NettleWeb - A one-stop platform for gaming, shopping, and socializing</h1><p>Play over 3000 HTML5, Flash, and classic DOS games online, plus console game emulators and a community-driven game sharing platform. Join the ultimate gaming experience on NettleWeb!</p><p>Our vast collection includes a wide range of genres, from classic arcade titles to modern web-based games. Plus, with our easy-to-use game uploading and sharing features, you can play and share games with the community like never before.</p><p>And that's not all! NettleWeb also offers a range of console game emulators, so you can relive classic gaming experiences on your PC. Join our community today and discover a new world of gaming possibilities!</p><p>NettleWeb's vast library is home to games across all genres—action, adventure, puzzle, sports, and more. With HTML5, Flash, and DOS games, players can dive into everything from retro classics to innovative new titles that run seamlessly on modern browsers. For those who love console games, NettleWeb also includes a selection of emulators, offering a smooth gaming experience that captures the charm of your favorite consoles.</p>"), "utf-8");
@@ -298,6 +299,51 @@ function handleRequest(req, res) {
                                 .replace("$CONTENT", "<h1>Videos</h1><div>Loading...</div><h2>Popular</h2><div>Loading...</div><h2>Trending</h2><div>Loading...</div><h2>Newly Added</h2><div>Loading...</div>"), "utf-8");
                             break;
                         default:
+                            switch (path.slice(0, 3)) {
+                                case "/u/":
+                                    {
+                                        const uid = path.slice(3);
+                                        if (uid.length < 50) {
+                                            optUserInfo(uid).then((info) => {
+                                                if (info == null) {
+                                                    res.writeHead(404, "", { "Content-Type": "text/plain" });
+                                                    res.end("404 Not Found", "utf-8");
+                                                }
+                                                else {
+                                                    res.writeHead(301, "", { "Content-Type": "text/plain", "Location": "/@" + info.id });
+                                                    res.end("301 Moved Permanently", "utf-8");
+                                                }
+                                            });
+                                        }
+                                        else {
+                                            res.writeHead(404, "", { "Content-Type": "text/plain" });
+                                            res.end("404 Not Found", "utf-8");
+                                        }
+                                    }
+                                    return;
+                                case "/g/":
+                                    {
+                                        const id = parseInt(path.slice(3), 36);
+                                        if (Number.isSafeInteger(id) && id > 0) {
+                                            for (const game of gameList) {
+                                                if (game.date === id) {
+                                                    res.writeHead(301, "", { "Content-Type": "text/plain", "Location": "/" + id.toString(36) });
+                                                    res.end("301 Moved Permanently", "utf-8");
+                                                    return;
+                                                }
+                                            }
+                                        }
+                                        res.writeHead(404, "", { "Content-Type": "text/plain" });
+                                        res.end("404 Not Found", "utf-8");
+                                    }
+                                    return;
+                                case "/v/":
+                                    res.writeHead(404, "", { "Content-Type": "text/plain" });
+                                    res.end("404 Not Found", "utf-8");
+                                    return;
+                                default:
+                                    break;
+                            }
                             if (path.slice(0, 2) === "/@") {
                                 const user = path.slice(2);
                                 if (user.length <= 50) {
@@ -322,41 +368,20 @@ function handleRequest(req, res) {
                                 }
                                 return;
                             }
-                            if (path.slice(0, 3) === "/u/") {
-                                const uid = path.slice(3);
-                                if (uid.length < 50) {
-                                    optUserInfo(uid).then((info) => {
-                                        if (info == null) {
-                                            res.writeHead(404, "", { "Content-Type": "text/plain" });
-                                            res.end("404 Not Found", "utf-8");
-                                        }
-                                        else {
-                                            res.writeHead(301, "", { "Content-Type": "text/plain", "Location": "/@" + info.id });
-                                            res.end("301 Moved Permanently", "utf-8");
-                                        }
-                                    });
-                                }
-                                else {
-                                    res.writeHead(404, "", { "Content-Type": "text/plain" });
-                                    res.end("404 Not Found", "utf-8");
-                                }
-                                return;
-                            }
                             if (path.indexOf(".", 1) < 0 && path.indexOf("/", 1) < 0 && path.length > 4 && path.length < 20) {
                                 const id = parseInt(path.slice(1), 36);
                                 if (Number.isSafeInteger(id) && id > 0) {
-                                    for (const game of gameList) {
-                                        if (game.date === id) {
-                                            const esn = escapeHTML(game.name);
-                                            const esd = escapeHTML(game.desc);
+                                    for (const { name, date, desc } of gameList) {
+                                        if (date === id) {
+                                            const esn = escapeHTML(name);
+                                            let n = "<h1>" + esn + "</h1><br /><div>Loading...</div><br /><h2>About this game</h2><p>" + escapeHTML(desc) + "</p><br /><h2>Comments</h2><div>Loading...</div><br /><h2>More Games</h2>";
                                             let i = Math.floor(Math.random() * (gameList.length - 7));
-                                            let n = "<h1>" + esn + "</h1><br /><div>Loading...</div><br /><h2>About this game</h2><p>" + esd + "</p><br /><h2>Comments</h2><div>Loading...</div><br /><h2>More Games</h2>";
                                             for (const game of gameList.slice(i, i + 5))
                                                 n += "<div><a href=\"/" + game.date.toString(36) + "\">" + escapeHTML(game.name) + "</a></div>";
                                             res.writeHead(200, "", { "Content-Type": "text/plain" });
                                             res.end(nettleTemplate
                                                 .replace("$KW", "")
-                                                .replace("$DESC", "Play " + esn + " online for free at NettleWeb! No plugins/download required. " + esd.slice(0, 100) + "...")
+                                                .replace("$DESC", "Play " + esn + " online for free at NettleWeb! No plugins/download required. " + escapeHTML(desc.slice(0, 100)) + "...")
                                                 .replace("$LINK", "https://nettleweb.com/" + id.toString(36))
                                                 .replace("$TITLE", esn + " - NettleWeb")
                                                 .replace("$CONTENT", n + "<br /><br /><div>Loading...</div><br />"), "utf-8");
@@ -565,7 +590,7 @@ async function genID(ml) {
 }
 async function optGet(db, key) {
     try {
-        return await db.get(key);
+        return await db.get(key) || null;
     }
     catch (err) {
         return null;
@@ -582,10 +607,35 @@ async function optUserInfo(uid) {
 async function putUserInfo(uid, info) {
     await userDB.put(uid, JSON.stringify(info, void 0, "\t"));
 }
+async function fetchCDN(buf, sid, ext) {
+    const url = new URL("https://cdn.unbioctium.com/upload");
+    url.searchParams.set("k", config.uploadKey);
+    if (sid.length > 0)
+        url.searchParams.set("s", sid);
+    if (ext.length > 0)
+        url.searchParams.set("e", ext);
+    try {
+        const res = await fetch(url.href, {
+            body: buf.buffer,
+            method: "POST",
+            signal: AbortSignal.timeout(10000)
+        });
+        if (!res.ok)
+            throw new Error("Remote returned error status code: " + res.status);
+        if (res.headers.get("content-type") !== "text/plain")
+            throw new Error("Remote returned invalid response message.");
+        return await res.text();
+    }
+    catch (err) {
+        console.error(err);
+        return null;
+    }
+}
 async function fetchJSON(url) {
     try {
         const res = await fetch(url, {
             method: "GET",
+            signal: AbortSignal.timeout(8000),
             headers: {
                 "Accept": "application/json"
             }
@@ -601,6 +651,7 @@ async function fetchBuffer(url) {
     try {
         const res = await fetch(url, {
             method: "GET",
+            signal: AbortSignal.timeout(8000),
             headers: {
                 "Accept": "application/json"
             }
@@ -1386,16 +1437,36 @@ async function handleGetMessages(secrets, chId, bef, aft) {
     }
     for await (const [k, v] of msgDB.iterator(options)) {
         const [, uid, text] = v.split("\0", 3);
-        const info = await handleUserInfo(uid);
-        list.push({
-            id: k,
-            uid: uid,
-            msg: text,
-            vip: info.vip,
-            user: info.id,
-            icon: info.avatar,
-            files: []
-        });
+        const { id, vip, avatar } = await handleUserInfo(uid);
+        if (text.startsWith("<insfile>\x7f") && text.endsWith("\x7f</insfile>")) {
+            list.push({
+                id: k,
+                uid: uid,
+                msg: "",
+                vip: vip,
+                user: id,
+                icon: avatar,
+                files: text.slice(10, text.length - 11).split(":").map((e) => {
+                    const [name, type, url] = e.split(";", 3);
+                    return {
+                        name: name,
+                        type: type,
+                        url: new URL(url, "https://cdn.unbioctium.com/").href
+                    };
+                })
+            });
+        }
+        else {
+            list.push({
+                id: k,
+                uid: uid,
+                msg: text,
+                vip: vip,
+                user: id,
+                icon: avatar,
+                files: []
+            });
+        }
     }
     await msgDB.close();
     return list;
@@ -1761,41 +1832,128 @@ async function handlePostFileMessage(secrets, chId, files) {
     const info = await optUserInfo(uid);
     if (info == null)
         throw new Error("Internal database error");
-    const channel = await client.channels.fetch(chId, {
-        cache: true,
-        force: true,
-        allowUnknownGuild: false
-    });
-    if (channel == null)
-        throw new Error("Failed to resolve channel: " + chId);
-    if (channel.type !== discord.ChannelType.GuildText || !channel.nsfw)
-        throw new Error("Invalid channel for posting files.");
-    const msg = await channel.send({
-        files: files,
-        content: "",
-        allowedMentions: {
-            parse: [],
-            roles: [],
-            users: []
-        }
-    });
-    const msgId = msg.id;
+    const { id, vip } = info;
     const avatar = "./local/avatar/" + uid + ".jpg";
-    await msg.suppressEmbeds(true);
-    await msgDB.put(msgId, uid);
-    io.emit("msg", chId, {
-        id: msgId,
-        msg: "",
-        uid: uid,
-        vip: info.vip,
-        user: info.id,
-        icon: fs.existsSync(avatar) ? await fs.promises.readFile(avatar) : defaultAvatar,
-        files: Array.from(msg.attachments.values(), (f) => ({
-            type: f.contentType || "application/octet-stream",
-            name: f.name,
-            url: f.url
-        }))
-    });
+    const avatarBuf = fs.existsSync(avatar) ? await fs.promises.readFile(avatar) : defaultAvatar;
+    if (chId.charAt(0) !== "m") {
+        const channel = await client.channels.fetch(chId, {
+            cache: true,
+            force: true,
+            allowUnknownGuild: false
+        });
+        if (channel == null)
+            throw new Error("Failed to resolve channel: " + chId);
+        if (channel.type !== discord.ChannelType.GuildText || !channel.nsfw)
+            throw new Error("Invalid channel for posting files.");
+        const msg = await channel.send({
+            files: files,
+            content: "",
+            allowedMentions: {
+                parse: [],
+                roles: [],
+                users: []
+            }
+        });
+        const msgId = msg.id;
+        await msg.suppressEmbeds(true);
+        await msgDB.put(msgId, uid);
+        io.sockets.emit("msg", chId, {
+            id: msgId,
+            msg: "",
+            uid: uid,
+            vip: vip,
+            user: id,
+            icon: fs.existsSync(avatar) ? await fs.promises.readFile(avatar) : defaultAvatar,
+            files: Array.from(msg.attachments.values(), (f) => ({
+                type: f.contentType || "application/octet-stream",
+                name: f.name,
+                url: f.url
+            }))
+        });
+    }
+    else {
+        const chInfo = await optGet(chnlInfoDB, chId);
+        if (chInfo == null)
+            throw new Error("Channel does not exist: " + chId);
+        const users = chInfo.split(";", 3)[1].split(",");
+        const index = users.indexOf(uid, 0);
+        if (index < 0)
+            throw new Error("Invalid channel access: " + chId);
+        for (let i = 0; i < files.length; i++) {
+            const file = files[i];
+            const name = file.name;
+            const ext = Path.extname(name);
+            const url = await fetchCDN(file.attachment, "", (ext !== "." && ext.length < 10 && userRegex.test(ext.slice(1))) ? ext : "null");
+            if (url == null)
+                throw new Error("Failed to upload file to storage server.");
+            if (url.slice(0, 3) !== "/r/")
+                throw new Error("Storage server returned invalid response.");
+            files[i] = name + ";" + ((await fetchBuffer("https://cdn.unbioctium.com/mime?f=file" + ext))?.toString("utf-8") || "application/octet-stream") + ";" + url;
+        }
+        const latest = parseInt(await optGet(chatDB, chId) || "", 36) || 0;
+        const msgId = latest.toString(10).padStart(12, "0");
+        {
+            const msgDB = chatDB.sublevel("msg_" + chId, {
+                separator: "\0",
+                keyEncoding: "utf8",
+                valueEncoding: "utf8"
+            });
+            await msgDB.open({
+                passive: false,
+                errorIfExists: false,
+                createIfMissing: true
+            });
+            await msgDB.put(msgId, chId + "\0" + uid + "\0<insfile>\x7f" + files.join(":") + "\x7f</insfile>");
+            await msgDB.close();
+        }
+        await chatDB.put(chId, (latest + 1).toString(36));
+        if (users.length === 2) {
+            const fuid = users[index === 0 ? 1 : 0];
+            const list = JSON.parse(await optGet(notificationDB, fuid) || "[]");
+            list.unshift({
+                type: 1 /* NotifType.message */,
+                date: Date.now(),
+                fuid: uid // not to be confused
+            });
+            while (list.length > 1000)
+                list.pop();
+            await notificationDB.put(fuid, JSON.stringify(list, void 0, 0));
+            await notificationDB.put("_$" + fuid, "1");
+            for (let i = 0; i < files.length; i++) {
+                const [name, type, url] = files[i].split(";", 3);
+                files[i] = {
+                    name: name,
+                    type: type,
+                    url: new URL(url, "https://cdn.unbioctium.com/").href
+                };
+            }
+            {
+                const sock = sockets.get(fuid);
+                if (sock != null) {
+                    sock.emit("no");
+                    sock.emit("msg", chId, {
+                        id: msgId,
+                        msg: "",
+                        uid: uid,
+                        vip: vip,
+                        user: id,
+                        icon: avatarBuf,
+                        files: files
+                    });
+                }
+            }
+            // emit to sender is required by client gui
+            sockets.get(uid)?.emit("msg", chId, {
+                id: msgId,
+                msg: "",
+                uid: uid,
+                vip: vip,
+                user: id,
+                icon: avatarBuf,
+                files: files
+            });
+        }
+    }
 }
 async function handleRequestMessages(chId, bef, aft) {
     if (typeof chId !== "string" || chId.length < 2)
@@ -2181,7 +2339,7 @@ async function handleEditInfo(secrets, id, name, tags, desc) {
         });
     }
 }
-async function handleUploadGame(secrets, name, type, tags, desc, buffer) {
+async function handleUploadGame(secrets, name, type, tags, desc) {
     if (typeof secrets !== "string" || secrets.length !== 2048)
         throw new Error("Invalid token");
     if (typeof name !== "string" || (name = name.trim()).length < 1 || name.length > 256)
@@ -2190,54 +2348,71 @@ async function handleUploadGame(secrets, name, type, tags, desc, buffer) {
         throw new Error("Invalid game labels");
     if (typeof desc !== "string" || (desc = desc.trim()).length > 5000)
         throw new Error("Invalid game description");
-    if (!ArrayBuffer.isView(buffer) || buffer.byteLength < 1 || buffer.byteLength > 26214400)
-        throw new Error("Invalid game file buffer");
-    const uid = await optGet(secretsDB, secrets);
-    if (uid == null)
-        throw new Error("Invalid credentials");
-    let ext;
     switch (type) {
-        case "html5":
-            ext = ".zip";
-            break;
-        case "flash":
-            ext = ".swf";
-            break;
         case "dos":
-            ext = ".jsdos";
+        case "flash":
+        case "html5":
             break;
         default:
             throw new Error("Invalid game type");
     }
-    const file = Path.join("/games/", type, name.toLowerCase().replace(/[^0-9a-z\-]/g, (ch) => {
-        switch (ch) {
-            case "-":
-            case " ":
-            case "\t":
-            case "\n":
-                return "-";
-            default:
-                return "";
-        }
-    }) + ext);
-    {
+    const uid = await optGet(secretsDB, secrets);
+    if (uid == null)
+        throw new Error("Invalid credentials");
+    const sid = process.hrtime.bigint().toString(36);
+    ugameSessions[sid] = {
+        name: name,
+        type: type,
+        tags: tags,
+        desc: desc,
+        user: uid
+    };
+    return sid;
+}
+async function handleUploadGame2(secrets, sid, buf, end) {
+    if (typeof secrets !== "string" || secrets.length !== 2048)
+        throw new Error("Invalid token");
+    if (typeof sid !== "string" || sid.length < 1)
+        throw new Error("Invalid session ID");
+    if (!ArrayBuffer.isView(buf) || buf.byteLength > 10485760)
+        throw new Error("Invalid upload buffer");
+    if (typeof end !== "boolean")
+        throw new Error("Invalid end attribute");
+    const session = ugameSessions[sid];
+    if (session == null)
+        throw new Error("Session expired or does not exist");
+    const uid = await optGet(secretsDB, secrets);
+    if (uid == null)
+        throw new Error("Invalid credentials");
+    if (session.user !== uid)
+        throw new Error("Invalid session access");
+    const path = "./local/sessions/" + sid;
+    await fs.promises.appendFile(path, buf, {
+        mode: 0o600,
+        flush: true
+    });
+    if (end) {
+        const { name, type } = session;
+        const ext = type === "dos" ? ".jsdos" : type === "flash" ? ".swf" : ".zip";
+        const file = Path.join("/games/", type, name.toLowerCase().replace(/[^0-9a-z\-]/g, (ch) => {
+            switch (ch) {
+                case "-":
+                case " ":
+                case "\t":
+                case "\n":
+                    return "-";
+                default:
+                    return "";
+            }
+        }) + ext);
         const absFile = Path.join("./local/", file);
         if (fs.existsSync(absFile))
             throw new Error("Game already exists on the server");
-        // do not use sync here, this could increase server latency
-        await fs.promises.writeFile(absFile, buffer, {
-            mode: 0o600,
-        });
+        fs.renameSync(path, absFile);
         const list = JSON.parse(fs.readFileSync("./local/games/index.json", "utf-8"));
-        list.push({
-            name: name,
-            type: type,
-            tags: tags,
-            desc: desc,
-            file: file,
-            date: Date.now(),
-            user: uid
-        });
+        session.file = file;
+        session.date = Date.now();
+        list.push(session);
         fs.writeFileSync("./local/games/index.json", JSON.stringify(list, void 0, "\t"), {
             mode: 0o600,
             flush: true,
@@ -2329,8 +2504,6 @@ function handleFetch(path, data) {
             return handleUpdatePayment(data[0], data[1], data[2]);
         case 57 /* SIOPath.like */:
             return handleLike(data);
-        case 14 /* SIOPath.count */:
-            return Promise.resolve(); // dummy
         case 41 /* SIOPath.tunnel */:
             return handleTunnel(data[0], data[1]);
         case 47 /* SIOPath.articles */:
@@ -2340,11 +2513,13 @@ function handleFetch(path, data) {
         case 56 /* SIOPath.gameinfo */:
             return handleGameInfo(data);
         case 13 /* SIOPath.uploadgame */:
-            return handleUploadGame(data[0], data[1], data[2], data[3], data[4], data[5]);
+            return handleUploadGame(data[0], data[1], data[2], data[3], data[4]);
+        case 64 /* SIOPath.uploadgame2 */:
+            return handleUploadGame2(data[0], data[1], data[2], data[3]);
         case 23 /* SIOPath.editgameinfo */:
             return handleEditInfo(data[0], data[1], data[2], data[3], data[4]);
         default:
-            return Promise.reject(new Error("Invalid path: " + path));
+            return Promise.reject("Error: Failed to resolve API request: " + path);
     }
 }
 async function handleSignal(signal) {
@@ -2352,6 +2527,8 @@ async function handleSignal(signal) {
         __state__ = 1;
         stderr.write("\n\nReceived signal: " + signal + "\n");
         stderr.write("Stopping services...\n");
+        io.disconnectSockets(true);
+        eio.close();
         await idDB.close();
         await msgDB.close();
         await emailDB.close();
@@ -2370,6 +2547,8 @@ async function handleSignal(signal) {
         await chatDB.close();
         await model.dispose();
         await llama.dispose();
+        fs.rmSync("./local/sessions", { force: true, recursive: true });
+        ytProxy.kill(15);
         process.exit(0);
     }
 }
@@ -2377,14 +2556,14 @@ async function handleSignal(signal) {
 // INIT
 ////////////////////////////////////////////////////////////
 let __state__ = 0;
-const [, , ...args] = process.argv;
-const { stdin, stdout, stderr } = process;
-stdin.setDefaultEncoding("utf-8");
+const { argv: args, stdin, stdout, stderr } = process;
+args.splice(0, 2);
 stdin.setEncoding("utf-8");
-stdout.setDefaultEncoding("utf-8");
 stdout.setEncoding("utf-8");
-stderr.setDefaultEncoding("utf-8");
 stderr.setEncoding("utf-8");
+stdin.setDefaultEncoding("utf-8");
+stdout.setDefaultEncoding("utf-8");
+stderr.setDefaultEncoding("utf-8");
 process.chdir(Path.dirname(import.meta.dirname));
 dns.setDefaultResultOrder("ipv4first");
 dns.setServers(["1.1.1.1", "1.0.0.1"]);
@@ -2455,14 +2634,28 @@ const verifyEmailTemplate = fs.readFileSync("./res/verifyemail.html", "utf-8");
 let usd2gbp = 1;
 let articles = [];
 tick(true); // let it go! don't add await here!
+const ytProxy = subprocess.spawn("java", ["-Xms256m", "-Xmx1024m", "-jar", Path.resolve("./res/ytproxy-0.1.0.jar")], {
+    cwd: "/",
+    stdio: "pipe",
+    detached: false,
+    killSignal: "SIGKILL",
+    windowsHide: true
+});
+ytProxy.stdout.pipe(stdout, { end: true });
+ytProxy.stderr.pipe(stderr, { end: true });
+ytProxy.on("exit", (code, sig) => {
+    if (code !== 0)
+        console.error("YTProxy server exited with error code: ", code, "Signal: ", sig);
+});
 const transport = nodemailer.createTransport({
     auth: config.emailAuth,
-    host: "smtp.sendgrid.net",
+    host: "smtp.resend.com",
     port: 465,
     name: "",
     secure: true,
-    requireTLS: true,
+    requireTLS: true
 });
+const ugameSessions = Object.create(null);
 const twoFactorTokens = Object.create(null);
 const verifyEmailCodes = [];
 //////////////////////////////////////////////////
@@ -2634,9 +2827,9 @@ const gpuLock = new AsyncLock();
 const llama = await getLlama({
     gpu: "cuda",
     build: "auto",
-    maxThreads: 16,
+    maxThreads: 32,
     progressLogs: true,
-    usePrebuiltBinaries: true,
+    usePrebuiltBinaries: false,
     existingPrebuiltBinaryMustMatchBuildOptions: true
 });
 const model = await llama.loadModel({
@@ -2644,7 +2837,8 @@ const model = await llama.loadModel({
     useMlock: false,
     modelPath: config.llamaModelPath,
     gpuLayers: 32,
-    checkTensors: true
+    checkTensors: true,
+    ignoreMemorySafetyChecks: true
 });
 //////////////////////////////////////////////////
 // Discord Bot
@@ -2784,7 +2978,7 @@ const httpServer = https.createServer({
     noDelay: false,
     keepAlive: false,
     maxHeaderSize: 32768,
-    requestTimeout: 15000,
+    requestTimeout: 15000
 }, void 0);
 httpServer.on("secureConnection", (sock) => {
     if (unsafeIP(sock.remoteAddress))
@@ -2814,7 +3008,6 @@ httpServer.on("upgrade", (req, sock, head) => {
             break;
         case "service.nettleweb.com":
         case "_api-v2_.sharstonbooks.co.uk":
-        case "xn--__-api__-vw3k4a7bm.unbioctium.com":
             if (path.startsWith("/webapi/"))
                 eio.handleUpgrade(req, sock, head);
             else
@@ -2847,7 +3040,7 @@ const eio = new Engine({
     upgradeTimeout: 10000,
     httpCompression: true,
     perMessageDeflate: true,
-    maxHttpBufferSize: 28000000
+    maxHttpBufferSize: 15000000
 });
 const io = new Server({
     path: "/webapi/",
@@ -2862,14 +3055,7 @@ io.on("connection", (socket) => {
         return;
     }
     let socketId;
-    let endSession;
-    socket.on("end_session", () => {
-        if (endSession != null)
-            endSession();
-    });
     socket.on("disconnect", () => {
-        if (endSession != null)
-            endSession();
         if (socketId != null)
             sockets.delete(socketId);
         socket.disconnect(true);
@@ -2904,7 +3090,7 @@ io.on("connection", (socket) => {
         });
     });
     socket.on("gptreq", async (messages) => {
-        if (endSession != null || !Array.isArray(messages)) {
+        if (!Array.isArray(messages)) {
             socket.disconnect(true);
             return;
         }
@@ -2938,25 +3124,26 @@ io.on("connection", (socket) => {
             prompt += b2;
         }
         catch (err) {
-            // This should never happen if the client sends the request correctly
-            console.error("GPT message parse error: ", err);
-            socket.disconnect(true);
+            console.error("GPT Messages Parse Error: ", err);
             return;
         }
+        await gpuLock;
+        if (!socket.connected)
+            return;
         const controller = new AbortController();
         const signal = controller.signal;
-        endSession = () => controller.abort();
-        await gpuLock;
-        if (signal.aborted)
-            return;
+        const cb = () => {
+            controller.abort("client disconnected");
+        };
         gpuLock.lock();
+        socket.on("disconnect", cb);
         let context;
         let sequence;
         try {
             context = await model.createContext({
                 threads: 4,
                 sequences: 1,
-                batchSize: 128,
+                batchSize: 256,
                 contextSize: 2048,
                 createSignal: signal
             });
@@ -2981,7 +3168,7 @@ io.on("connection", (socket) => {
             }
         }
         catch (err) {
-            console.error(err);
+            console.error("GPT Model Evaluation Error: ", err);
             socket.emit("gpterr", String(err));
         }
         try {
@@ -2994,8 +3181,8 @@ io.on("connection", (socket) => {
             // ignore
         }
         gpuLock.unlock();
-        endSession = null;
         socket.emit("gptend");
+        socket.off("disconnect", cb);
     });
     {
         const msg = config.announce;

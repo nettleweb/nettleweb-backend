@@ -117,12 +117,13 @@ declare global {
 
 		// misc operations
 		like = 57,
-		count = 14,
 		tunnel = 41,
+		buffer = 63,
 		articles = 47,
 		ytsearch = 40,
 		gameinfo = 56,
 		uploadgame = 13,
+		uploadgame2 = 64,
 		editgameinfo = 23
 	}
 }
