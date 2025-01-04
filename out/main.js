@@ -2263,30 +2263,24 @@ async function handleYtSearch(q, page, sort, filter) {
         throw new Error("Invalid sort options");
     if (typeof filter !== "string")
         throw new Error("Invalid search filter");
-    const url = new URL("/search", config.ytProxy);
-    url.searchParams.set("q", q || " ");
-    url.searchParams.set("p", page);
-    url.searchParams.set("s", sort);
-    url.searchParams.set("f", filter);
-    const res = await fetchJSON(url);
+    const res = await fetchJSON("http://127.0.0.1:8080/search?q=" + encodeURIComponent(q || " ") + "&p="
+        + encodeURIComponent(page) + "&s=" + encodeURIComponent(sort) + "&f=" + encodeURIComponent(filter));
     if (res == null)
-        throw new Error("API server returned error response");
+        throw new Error("API server returned error response.");
     return res;
 }
-async function handleYtStream(vurl) {
-    if (typeof vurl !== "string" || vurl.length < 4)
+async function handleYtStream(url) {
+    if (typeof url !== "string" || url.length < 4)
         throw new Error("Invalid video URL");
-    const url = new URL("/stream", config.ytProxy);
-    url.searchParams.set("u", vurl);
-    const res = await fetchJSON(url);
+    const res = await fetchJSON("http://127.0.0.1:8080/stream?u=" + encodeURIComponent(url));
     if (res == null)
-        throw new Error("API server returned error response");
+        throw new Error("API server returned error response.");
     return res;
 }
 async function handleYtTrending() {
-    const res = await fetchJSON(new URL("/trending", config.ytProxy));
+    const res = await fetchJSON("http://127.0.0.1:8080/trending");
     if (res == null)
-        throw new Error("API server returned error response");
+        throw new Error("API server returned error response.");
     return res;
 }
 async function handleLike(id) {
@@ -2659,7 +2653,14 @@ const verifyEmailTemplate = fs.readFileSync("./res/verifyemail.html", "utf-8");
 let usd2gbp = 1;
 let articles = [];
 tick(true); // let it go! don't add await here!
-const ytProxy = subprocess.spawn("java", ["-Xms256m", "-Xmx1024m", "-jar", Path.resolve("./res/ytproxy-0.1.0.jar")], {
+const ytProxy = subprocess.spawn("java", [
+    "-Xms256m",
+    "-Xmx1024m",
+    "-jar", Path.resolve("./res/ytproxy-0.1.0.jar"),
+    "-host", "127.0.0.1",
+    "-port", "8080",
+    "-proxy", config.ytProxy
+], {
     cwd: "/",
     stdio: "pipe",
     detached: false,
