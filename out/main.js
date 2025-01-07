@@ -45,11 +45,27 @@ async function tick(firstTime) {
                 throw new Error("Remote returned unexpected response");
         }
         {
-            const res = await fetchJSON("https://api.dynu.com/nic/clientupdate?username=fuckyougoogle&password=ilovesouth32&myipv4=" + myip + "&myipv6=no&uin=1");
-            if (res == null)
-                throw new Error("Failed to fetch DDNS client API");
-            if (res.statusCode !== "Good")
-                throw new Error("Remote returned error status code");
+            const res = await fetch("https://api.cloudflare.com/client/v4/zones/57c5f63c270b082eb501284db92505fb/dns_records/b9572792e9bcc417aaee41d939ce7372", {
+                body: JSON.stringify({
+                    ttl: 300,
+                    type: "A",
+                    name: "x",
+                    proxied: false,
+                    content: myip,
+                    comment: "Updated automatically by Cloudflare DDNS client"
+                }, void 0, "\t"),
+                method: "PUT",
+                signal: AbortSignal.timeout(10000),
+                headers: {
+                    "Accept": "application/json",
+                    "X-Auth-Key": config.cfAuthKey,
+                    "X-Auth-Email": config.cfAuthEm
+                }
+            });
+            if (!res.ok)
+                throw new Error("Failed to fetch Cloudflare API");
+            if (!JSON.parse(await res.text()).success)
+                throw new Error("Remote returned unexpected response");
         }
     }
     catch (err) {
