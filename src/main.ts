@@ -2666,7 +2666,7 @@ async function handleUpdatePayment(secrets: string, desc: string, cc: string): P
 	await putUserInfo(uid, info);
 }
 
-async function handleYtSearch(q: string, page: string, sort: string, filter: string): Promise<any> {
+async function handleYtSearch(q: string, page: string, sort: string, filter: string, service: string): Promise<any> {
 	if (typeof q !== "string" || q.length > 100)
 		throw new Error("Invalid query string");
 	if (typeof page !== "string")
@@ -2675,9 +2675,12 @@ async function handleYtSearch(q: string, page: string, sort: string, filter: str
 		throw new Error("Invalid sort options");
 	if (typeof filter !== "string")
 		throw new Error("Invalid search filter");
+	if (typeof service !== "string" || service.length !== 1)
+		throw new Error("Invalid streaming service")
 
 	const res = await fetchJSON("http://127.0.0.1:8080/search?q=" + encodeURIComponent(q || " ") + "&p="
-		+ encodeURIComponent(page) + "&s=" + encodeURIComponent(sort) + "&f=" + encodeURIComponent(filter));
+		+ encodeURIComponent(page) + "&s=" + encodeURIComponent(sort) + "&f=" + encodeURIComponent(filter)
+		+ "&t=" + encodeURIComponent(service));
 
 	if (res == null)
 		throw new Error("API server returned error response.");
@@ -2685,19 +2688,24 @@ async function handleYtSearch(q: string, page: string, sort: string, filter: str
 	return res;
 }
 
-async function handleYtStream(url: string): Promise<any> {
+async function handleYtStream(url: string, svc: string): Promise<any> {
 	if (typeof url !== "string" || url.length < 4)
 		throw new Error("Invalid video URL");
+	if (typeof svc !== "string" || svc.length !== 1)
+		throw new Error("Invalid streaming service");
 
-	const res = await fetchJSON("http://127.0.0.1:8080/stream?u=" + encodeURIComponent(url));
+	const res = await fetchJSON("http://127.0.0.1:8080/stream?u=" + encodeURIComponent(url) + "&t=" + encodeURIComponent(svc));
 	if (res == null)
 		throw new Error("API server returned error response.");
 
 	return res;
 }
 
-async function handleYtTrending(): Promise<any> {
-	const res = await fetchJSON("http://127.0.0.1:8080/trending");
+async function handleYtTrending(svc: string): Promise<any> {
+	if (typeof svc !== "string" || svc.length !== 1)
+		throw new Error("Invalid streaming service");
+
+	const res = await fetchJSON("http://127.0.0.1:8080/trending?t=" + encodeURIComponent(svc));
 	if (res == null)
 		throw new Error("API server returned error response.");
 
@@ -2972,11 +2980,11 @@ function handleFetch(path: SIOPath, data: any): Promise<any> {
 		case SIOPath.updatepayment:
 			return handleUpdatePayment(data[0], data[1], data[2]);
 		case SIOPath.ytsearch:
-			return handleYtSearch(data[0], data[1], data[2], data[3]);
+			return handleYtSearch(data[0], data[1], data[2], data[3], data[4]);
 		case SIOPath.ytstream:
-			return handleYtStream(data);
+			return handleYtStream(data[0], data[1]);
 		case SIOPath.yttrending:
-			return handleYtTrending();
+			return handleYtTrending(data);
 		case SIOPath.like:
 			return handleLike(data);
 		case SIOPath.tunnel:

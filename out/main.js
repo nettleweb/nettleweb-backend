@@ -2270,7 +2270,7 @@ async function handleUpdatePayment(secrets, desc, cc) {
     info.paydesc = desc;
     await putUserInfo(uid, info);
 }
-async function handleYtSearch(q, page, sort, filter) {
+async function handleYtSearch(q, page, sort, filter, service) {
     if (typeof q !== "string" || q.length > 100)
         throw new Error("Invalid query string");
     if (typeof page !== "string")
@@ -2279,22 +2279,29 @@ async function handleYtSearch(q, page, sort, filter) {
         throw new Error("Invalid sort options");
     if (typeof filter !== "string")
         throw new Error("Invalid search filter");
+    if (typeof service !== "string" || service.length !== 1)
+        throw new Error("Invalid streaming service");
     const res = await fetchJSON("http://127.0.0.1:8080/search?q=" + encodeURIComponent(q || " ") + "&p="
-        + encodeURIComponent(page) + "&s=" + encodeURIComponent(sort) + "&f=" + encodeURIComponent(filter));
+        + encodeURIComponent(page) + "&s=" + encodeURIComponent(sort) + "&f=" + encodeURIComponent(filter)
+        + "&t=" + encodeURIComponent(service));
     if (res == null)
         throw new Error("API server returned error response.");
     return res;
 }
-async function handleYtStream(url) {
+async function handleYtStream(url, svc) {
     if (typeof url !== "string" || url.length < 4)
         throw new Error("Invalid video URL");
-    const res = await fetchJSON("http://127.0.0.1:8080/stream?u=" + encodeURIComponent(url));
+    if (typeof svc !== "string" || svc.length !== 1)
+        throw new Error("Invalid streaming service");
+    const res = await fetchJSON("http://127.0.0.1:8080/stream?u=" + encodeURIComponent(url) + "&t=" + encodeURIComponent(svc));
     if (res == null)
         throw new Error("API server returned error response.");
     return res;
 }
-async function handleYtTrending() {
-    const res = await fetchJSON("http://127.0.0.1:8080/trending");
+async function handleYtTrending(svc) {
+    if (typeof svc !== "string" || svc.length !== 1)
+        throw new Error("Invalid streaming service");
+    const res = await fetchJSON("http://127.0.0.1:8080/trending?t=" + encodeURIComponent(svc));
     if (res == null)
         throw new Error("API server returned error response.");
     return res;
@@ -2534,11 +2541,11 @@ function handleFetch(path, data) {
         case 54 /* SIOPath.updatepayment */:
             return handleUpdatePayment(data[0], data[1], data[2]);
         case 40 /* SIOPath.ytsearch */:
-            return handleYtSearch(data[0], data[1], data[2], data[3]);
+            return handleYtSearch(data[0], data[1], data[2], data[3], data[4]);
         case 63 /* SIOPath.ytstream */:
-            return handleYtStream(data);
+            return handleYtStream(data[0], data[1]);
         case 65 /* SIOPath.yttrending */:
-            return handleYtTrending();
+            return handleYtTrending(data);
         case 57 /* SIOPath.like */:
             return handleLike(data);
         case 41 /* SIOPath.tunnel */:
