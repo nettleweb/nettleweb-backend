@@ -1,20 +1,4 @@
 declare global {
-	export type nul = null | void | undefined;
-
-	export interface Null {
-	}
-	export interface NullConstructor {
-		(): Null;
-		new(): Null;
-		readonly prototype: Null;
-	}
-
-	export interface AsyncLock extends PromiseLike<void> {
-		readonly locked: boolean;
-		readonly lock: () => void;
-		readonly unlock: () => void;
-	}
-
 	export const enum UserVip {
 		gold = 3,
 		diamond = 4
@@ -118,6 +102,8 @@ declare global {
 		// ytproxy
 		ytsearch = 40,
 		ytstream = 63,
+		ytchannel = 67,
+		ytplaylist = 66,
 		yttrending = 65,
 
 		// misc operations

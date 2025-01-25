@@ -6,6 +6,7 @@ import https from "https";
 import eiows from "eiows";
 import crypto from "crypto";
 import process from "process";
+import NettleWeb from "@nettleweb/core";
 import subprocess from "child_process";
 import hammerhead from "testcafe-hammerhead";
 import * as discord from "discord.js";
@@ -15,9 +16,7 @@ import { Server as Engine } from "engine.io";
 import { LlamaContext, LlamaContextSequence, Token, getLlama } from "node-llama-cpp";
 import { ClassicLevel } from "classic-level";
 import { AbstractLevel } from "abstract-level";
-import Base32 from "./Base32.js";
-import AsyncLock from "./AsyncLock.js";
-import { RangeOptions } from "abstract-level/types/interfaces.js";
+import type { RangeOptions } from "abstract-level/types/interfaces.js";
 
 async function tick(firstTime: boolean) {
 	// DDNS Client
@@ -217,7 +216,7 @@ function generateTOTP(key: string, time: number): string {
 	timeBuf.setBigUint64(0, BigInt(Math.floor(time / 30000)), false);
 
 	// Create a HMAC-SHA1 hash
-	const hmac = crypto.createHmac("sha1", Base32.decode(key));
+	const hmac = crypto.createHmac("sha1", NettleWeb.Base32.decode(key));
 	hmac.update(timeBuf);
 
 	const hash = hmac.digest();
@@ -568,10 +567,29 @@ function handleRequest(req: http.IncomingMessage, res: http.ServerResponse) {
 					});
 				}
 				break;
+			case "/user.jpg":
+				{
+					const id = url.searchParams.get("q") || "";
+					if (id.length < 1 || id.length > 50) {
+						res.writeHead(400, "", { "Content-Type": "text/plain" });
+						res.end("400 Bad Request", "utf-8");
+						return;
+					}
+
+					const path = "./local/avatar/" + id + ".jpg";
+					if (fs.existsSync(path)) {
+						res.writeHead(200, "", { "Content-Type": "image/jpeg" });
+						res.end(fs.readFileSync(path), "utf-8");
+					} else {
+						res.writeHead(200, "", { "Content-Type": "image/jpeg" });
+						res.end(defaultAvatar, "utf-8");
+					}
+				}
+				break;
 			case "/prev.jpg":
 				{
-					const id = url.searchParams.get("q");
-					if (id == null || id.length < 8 || id.length > 20) {
+					const id = url.searchParams.get("q") || "";
+					if (id.length < 8 || id.length > 20) {
 						res.writeHead(400, "", { "Content-Type": "text/plain" });
 						res.end("400 Bad Request", "utf-8");
 						return;
@@ -1179,14 +1197,12 @@ async function handleUserInfo(uid: string): Promise<any> {
 	if (info == null)
 		throw new Error("No matching users found: " + uid);
 
-	const avatar = "./local/avatar/" + uid + ".jpg";
-
 	return {
 		id: info.id,
 		uid: info.uid,
 		bio: info.bio,
 		vip: info.vip,
-		avatar: fs.existsSync(avatar) ? await fs.promises.readFile(avatar) : defaultAvatar
+		icon: "https://secure.nettleweb.com/user.jpg?q=" + uid
 	};
 }
 
@@ -1202,18 +1218,16 @@ async function handleUserData(secrets: string): Promise<any> {
 	if (info == null)
 		throw new Error("Internal database error");
 
-	const avatar = "./local/avatar/" + uid + ".jpg";
-
 	return {
 		id: info.id,
 		uid: info.uid,
 		bio: info.bio,
 		vip: info.vip,
 		name: info.name,
+		icon: "https://secure.nettleweb.com/user.jpg?q=" + uid,
 		email: info.email,
-		avatar: fs.existsSync(avatar) ? await fs.promises.readFile(avatar) : defaultAvatar,
-		unread: (await optGet(notificationDB, "_$" + uid)) != null,
 		paycc: info.paycc,
+		unread: (await optGet(notificationDB, "_$" + uid)) != null,
 		paydesc: info.paydesc
 	};
 }
@@ -1645,7 +1659,7 @@ async function handleGetComments(id: number, bef: string | undefined, aft: strin
 			msg: text,
 			vip: info.vip,
 			user: info.id,
-			icon: info.avatar
+			icon: info.icon
 		});
 	}
 
@@ -1704,7 +1718,7 @@ async function handleGetMessages(secrets: string, chId: string, bef: string | un
 
 	for await (const [k, v] of msgDB.iterator(options)) {
 		const [, uid, text] = v.split("\0", 3);
-		const { id, vip, avatar } = await handleUserInfo(uid);
+		const { id, vip, icon } = await handleUserInfo(uid);
 
 		if (text.startsWith("<insfile>\x7f") && text.endsWith("\x7f</insfile>")) {
 			list.push({
@@ -1713,7 +1727,7 @@ async function handleGetMessages(secrets: string, chId: string, bef: string | un
 				msg: "",
 				vip: vip,
 				user: id,
-				icon: avatar,
+				icon: icon,
 				files: text.slice(10, text.length - 11).split(":").map((e) => {
 					const [name, type, url] = e.split(";", 3);
 					return {
@@ -1730,7 +1744,7 @@ async function handleGetMessages(secrets: string, chId: string, bef: string | un
 				msg: text,
 				vip: vip,
 				user: id,
-				icon: avatar,
+				icon: icon,
 				files: []
 			});
 		}
@@ -1757,10 +1771,7 @@ async function handlePostComment(secrets: string, id: number, text: string): Pro
 		throw new Error("Internal database error");
 
 	const { id: user, vip } = info;
-	const avatar = "./local/avatar/" + uid + ".jpg";
 	const channel = id.toString(36);
-	const avatarBuf = fs.existsSync(avatar) ? await fs.promises.readFile(avatar) : defaultAvatar;
-
 	const latest = parseInt(await optGet(chatDB, "_c" + channel) || "0", 36) || 0;
 	const msgId = latest.toString(10).padStart(12, "0");
 
@@ -1810,7 +1821,7 @@ async function handlePostComment(secrets: string, id: number, text: string): Pro
 		uid: uid,
 		vip: vip,
 		user: user,
-		icon: avatarBuf
+		icon: "https://secure.nettleweb.com/user.jpg?q=" + uid
 	});
 }
 
@@ -1831,8 +1842,7 @@ async function handlePostMessage(secrets: string, chId: string, text: string): P
 		throw new Error("Internal database error");
 
 	const { id, vip } = info;
-	const avatar = "./local/avatar/" + uid + ".jpg";
-	const avatarBuf = fs.existsSync(avatar) ? await fs.promises.readFile(avatar) : defaultAvatar;
+	const icon = "https://secure.nettleweb.com/user.jpg?q=" + uid;
 
 	if (chId.charAt(0) !== "m") {
 		const channel = await client.channels.fetch(chId, {
@@ -1895,7 +1905,7 @@ async function handlePostMessage(secrets: string, chId: string, text: string): P
 			uid: uid,
 			vip: vip,
 			user: id,
-			icon: avatarBuf,
+			icon: icon,
 			files: []
 		});
 	} else {
@@ -1955,7 +1965,7 @@ async function handlePostMessage(secrets: string, chId: string, text: string): P
 						uid: uid,
 						vip: vip,
 						user: id,
-						icon: avatarBuf,
+						icon: icon,
 						files: []
 					});
 				}
@@ -1968,7 +1978,7 @@ async function handlePostMessage(secrets: string, chId: string, text: string): P
 				uid: uid,
 				vip: vip,
 				user: id,
-				icon: avatarBuf,
+				icon: icon,
 				files: []
 			});
 		} else {
@@ -2004,7 +2014,7 @@ async function handlePostMessage(secrets: string, chId: string, text: string): P
 						uid: uid,
 						vip: vip,
 						user: id,
-						icon: avatarBuf,
+						icon: icon,
 						files: []
 					});
 				}
@@ -2167,8 +2177,7 @@ async function handlePostFileMessage(secrets: string, chId: string, files: any[]
 		throw new Error("Internal database error");
 
 	const { id, vip } = info;
-	const avatar = "./local/avatar/" + uid + ".jpg";
-	const avatarBuf = fs.existsSync(avatar) ? await fs.promises.readFile(avatar) : defaultAvatar;
+	const icon = "https://secure.nettleweb.com/user.jpg?q=" + uid;
 
 	if (chId.charAt(0) !== "m") {
 		const channel = await client.channels.fetch(chId, {
@@ -2202,7 +2211,7 @@ async function handlePostFileMessage(secrets: string, chId: string, files: any[]
 			uid: uid,
 			vip: vip,
 			user: id,
-			icon: fs.existsSync(avatar) ? await fs.promises.readFile(avatar) : defaultAvatar,
+			icon: icon,
 			files: Array.from(msg.attachments.values(), (f) => ({
 				type: f.contentType || "application/octet-stream",
 				name: f.name,
@@ -2289,7 +2298,7 @@ async function handlePostFileMessage(secrets: string, chId: string, files: any[]
 						uid: uid,
 						vip: vip,
 						user: id,
-						icon: avatarBuf,
+						icon: icon,
 						files: files
 					});
 				}
@@ -2302,7 +2311,7 @@ async function handlePostFileMessage(secrets: string, chId: string, files: any[]
 				uid: uid,
 				vip: vip,
 				user: id,
-				icon: avatarBuf,
+				icon: icon,
 				files: files
 			});
 		}
@@ -2352,14 +2361,14 @@ async function handleRequestMessages(chId: string, bef: string | undefined, aft:
 		if (author.id === user.id) {
 			const uid = await optGet(msgDB, msgId);
 			if (uid != null) {
-				const { id, vip, avatar } = await handleUserInfo(uid);
+				const { id, vip, icon } = await handleUserInfo(uid);
 				messages.push({
 					id: msgId,
 					msg: text.slice(text.indexOf("\n") + 1),
 					vip: vip,
 					uid: uid,
 					user: id,
-					icon: avatar,
+					icon: icon,
 					files: files
 				});
 			}
@@ -2372,7 +2381,7 @@ async function handleRequestMessages(chId: string, bef: string | undefined, aft:
 					size: 64,
 					extension: "jpg",
 					forceStatic: true
-				}) || "/res/user.svg",
+				}) || "https://secure.nettleweb.com/user.jpg?q=dummy",
 				files: files
 			});
 		}
@@ -2688,24 +2697,56 @@ async function handleYtSearch(q: string, page: string, sort: string, filter: str
 	return res;
 }
 
-async function handleYtStream(url: string, svc: string): Promise<any> {
+async function handleYtStream(url: string, service: string): Promise<any> {
 	if (typeof url !== "string" || url.length < 4)
 		throw new Error("Invalid video URL");
-	if (typeof svc !== "string" || svc.length !== 1)
+	if (typeof service !== "string" || service.length !== 1)
 		throw new Error("Invalid streaming service");
 
-	const res = await fetchJSON("http://127.0.0.1:8080/stream?u=" + encodeURIComponent(url) + "&t=" + encodeURIComponent(svc));
+	const res = await fetchJSON("http://127.0.0.1:8080/stream?u=" + encodeURIComponent(url) + "&t=" + encodeURIComponent(service));
 	if (res == null)
 		throw new Error("API server returned error response.");
 
 	return res;
 }
 
-async function handleYtTrending(svc: string): Promise<any> {
-	if (typeof svc !== "string" || svc.length !== 1)
+async function handleYtChannel(url: string, service: string): Promise<any> {
+	if (typeof url !== "string" || url.length < 4)
+		throw new Error("Invalid video URL");
+	if (typeof service !== "string" || service.length !== 1)
 		throw new Error("Invalid streaming service");
 
-	const res = await fetchJSON("http://127.0.0.1:8080/trending?t=" + encodeURIComponent(svc));
+	const res = await fetchJSON("http://127.0.0.1:8080/stream?u=" + encodeURIComponent(url) + "&t=" + encodeURIComponent(service));
+	if (res == null)
+		throw new Error("API server returned error response.");
+
+	return res;
+}
+
+async function handleYtPlaylist(url: string, page: string, service: string): Promise<any> {
+	if (typeof url !== "string" || url.length < 4)
+		throw new Error("Invalid target URL");
+	if (typeof page !== "string")
+		throw new Error("Invalid page token");
+	if (typeof service !== "string" || service.length !== 1)
+		throw new Error("Invalid streaming service");
+
+	const res = await fetchJSON("http://127.0.0.1:8080/playlist?u=" + encodeURIComponent(url) + "&p="
+		+ encodeURIComponent(page) + "&t=" + encodeURIComponent(service));
+
+	if (res == null)
+		throw new Error("API server returned error response.");
+
+	return res;
+}
+
+async function handleYtTrending(page: string, service: string): Promise<any> {
+	if (typeof page !== "string")
+		throw new Error("Invalid page token");
+	if (typeof service !== "string" || service.length !== 1)
+		throw new Error("Invalid streaming service");
+
+	const res = await fetchJSON("http://127.0.0.1:8080/trending?p=" + encodeURIComponent(page) + "&t=" + encodeURIComponent(service));
 	if (res == null)
 		throw new Error("API server returned error response.");
 
@@ -2983,8 +3024,12 @@ function handleFetch(path: SIOPath, data: any): Promise<any> {
 			return handleYtSearch(data[0], data[1], data[2], data[3], data[4]);
 		case SIOPath.ytstream:
 			return handleYtStream(data[0], data[1]);
+		case SIOPath.ytchannel:
+			return handleYtChannel(data[0], data[1]);
+		case SIOPath.ytplaylist:
+			return handleYtPlaylist(data[0], data[1], data[2]);
 		case SIOPath.yttrending:
-			return handleYtTrending(data);
+			return handleYtTrending(data[0], data[1]);
 		case SIOPath.like:
 			return handleLike(data);
 		case SIOPath.tunnel:
@@ -3011,8 +3056,8 @@ async function handleSignal(signal: string) {
 		stderr.write("\n\nReceived signal: " + signal + "\n");
 		stderr.write("Stopping services...\n");
 
-		io.disconnectSockets(true);
-		eio.close();
+		httpServer.closeAllConnections();
+		httpServer.closeIdleConnections();
 
 		await idDB.close();
 		await msgDB.close();
@@ -3375,7 +3420,7 @@ await notificationDB.open({
 // GPU Worker
 //////////////////////////////////////////////////
 
-const gpuLock: globalThis.AsyncLock = new AsyncLock();
+const gpuLock = new NettleWeb.AsyncLock();
 
 const llama = await getLlama({
 	gpu: "cuda",
@@ -3399,10 +3444,29 @@ const model = await llama.loadModel({
 //////////////////////////////////////////////////
 
 const client = new discord.Client<true>({
+	shards: 0,
 	intents: 33280,
 	closeTimeout: 2000,
 	failIfNotExists: true,
-	waitGuildTimeout: 5000
+	waitGuildTimeout: 5000,
+	presence: {
+		afk: true,
+		status: "idle",
+		shardId: 0,
+		activities: [
+			{
+				url: "https://nettleweb.com/",
+				name: "Loading...",
+				type: discord.ActivityType.Custom,
+				state: "Online",
+			}
+		]
+	},
+	allowedMentions: {
+		users: [],
+		roles: [],
+		repliedUser: true
+	}
 });
 
 await client.login(config.discordToken);
@@ -3412,25 +3476,14 @@ await new Promise((resolve) => {
 
 const user = client.user;
 try {
-	await user.setBanner("./res/banner.png");
-	await user.setAvatar("./res/logo512.png");
-	await user.setUsername("WhiteSpider\ud83d\udc8e");
+	await user.edit({
+		banner: "./res/banner.png",
+		avatar: "./res/logo512.png",
+		username: "WhiteSpider\ud83d\udc8e"
+	})
 } catch (err) {
 }
 
-user.setPresence({
-	afk: true,
-	status: "idle",
-	shardId: 0,
-	activities: [
-		{
-			url: "https://nettleweb.com/",
-			name: "Loading...",
-			type: discord.ActivityType.Custom,
-			state: "Online",
-		}
-	]
-});
 console.log("Logged in as " + user.tag);
 
 client.on("messageCreate", async (msg) => {
@@ -3448,7 +3501,7 @@ client.on("messageCreate", async (msg) => {
 	if (author.id === user.id) {
 		const uid = await optGet(msgDB, msgId);
 		if (uid != null) {
-			const { id, vip, avatar } = await handleUserInfo(uid);
+			const { id, vip, icon } = await handleUserInfo(uid);
 
 			io.sockets.emit("msg", channel, {
 				id: msgId,
@@ -3456,7 +3509,7 @@ client.on("messageCreate", async (msg) => {
 				uid: uid,
 				vip: vip,
 				user: id,
-				icon: avatar,
+				icon: icon,
 				files: files
 			});
 		}
@@ -3469,7 +3522,7 @@ client.on("messageCreate", async (msg) => {
 				size: 64,
 				extension: "jpg",
 				forceStatic: true
-			}) || "/res/user.svg",
+			}) || "https://secure.nettleweb.com/user.jpg?q=dummy",
 			files: files
 		});
 	}
