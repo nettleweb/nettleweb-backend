@@ -11,8 +11,7 @@ import subprocess from "child_process";
 import hammerhead from "testcafe-hammerhead";
 import * as discord from "discord.js";
 import * as nodemailer from "nodemailer";
-import { Server, Socket } from "socket.io";
-import { Server as Engine } from "engine.io";
+import { Server as Engine, Socket } from "engine.io";
 import { LlamaContext, LlamaContextSequence, Token, getLlama } from "node-llama-cpp";
 import { ClassicLevel } from "classic-level";
 import { AbstractLevel } from "abstract-level";
@@ -193,6 +192,15 @@ function unsafeIP(ip: any): boolean {
 	return false;
 }
 
+function optJSON(data: string): any {
+	try {
+		const obj = JSON.parse(data);
+		return obj != null && typeof obj === "object" ? obj : null;
+	} catch (err) {
+		return null;
+	}
+}
+
 function escapeHTML(text: string): string {
 	return text.replace(/[&<"']/g, (ch) => {
 		switch (ch) {
@@ -252,8 +260,8 @@ function handleRequest(req: http.IncomingMessage, res: http.ServerResponse) {
 			webproxy._onRequest(req, res, webproxyinfo);
 			return;
 		case "service.nettleweb.com":
-		case "_api-v2_.sharstonbooks.co.uk":
-			if (!(headers["user-agent"] || "").startsWith("Mozilla/5.0 ") || !rawPath.startsWith("/webapi/")) {
+		case "api-v3.sharstonbooks.co.uk":
+			if (!(headers["user-agent"] || "").startsWith("Mozilla/5.0 ") || !rawPath.startsWith("/K7e8UQ1JqnTj/")) {
 				res.writeHead(404, "", { "Content-Type": "text/plain" });
 				res.end("404 Not Found", "utf-8");
 				return;
@@ -1440,7 +1448,7 @@ async function handleAddFriend(secrets: string, fuid: string): Promise<void> {
 
 				await notificationDB.put(fuid, JSON.stringify(list, void 0, 0));
 				await notificationDB.put("_$" + fuid, "1");
-				sockets.get(fuid)?.emit("no");
+				sockets.get(fuid)?.send(Buffer.of(4));
 			}
 		}
 	}
@@ -1811,18 +1819,21 @@ async function handlePostComment(secrets: string, id: number, text: string): Pro
 
 			await notificationDB.put(fuid, JSON.stringify(list, void 0, 0));
 			await notificationDB.put("_$" + fuid, "1");
-			sockets.get(fuid)?.emit("no");
+			sockets.get(fuid)?.send(Buffer.of(4));
 		}
 	}
 
-	io.sockets.emit("comm", id, {
+	const buf = Buffer.from("\x05" + JSON.stringify([id, {
 		id: msgId,
 		msg: text,
 		uid: uid,
 		vip: vip,
 		user: user,
 		icon: "https://secure.nettleweb.com/user.jpg?q=" + uid
-	});
+	}], void 0, 0), "utf-8");
+
+	for (const socket of sockets.values())
+		socket.send(buf, { compress: true });
 }
 
 async function handlePostMessage(secrets: string, chId: string, text: string): Promise<void> {
@@ -1895,11 +1906,11 @@ async function handlePostMessage(secrets: string, chId: string, text: string): P
 
 				await notificationDB.put(fuid, JSON.stringify(list, void 0, 0));
 				await notificationDB.put("_$" + fuid, "1");
-				sockets.get(fuid)?.emit("no");
+				sockets.get(fuid)?.send(Buffer.of(4));
 			}
 		}
 
-		io.sockets.emit("msg", chId, {
+		const buf = Buffer.from("\x07" + JSON.stringify([chId, {
 			id: msgId,
 			msg: text,
 			uid: uid,
@@ -1907,7 +1918,10 @@ async function handlePostMessage(secrets: string, chId: string, text: string): P
 			user: id,
 			icon: icon,
 			files: []
-		});
+		}], void 0, 0), "utf-8");
+
+		for (const socket of sockets.values())
+			socket.send(buf, { compress: true });
 	} else {
 		const chInfo = await optGet(chnlInfoDB, chId);
 		if (chInfo == null)
@@ -1955,24 +1969,7 @@ async function handlePostMessage(secrets: string, chId: string, text: string): P
 			await notificationDB.put(fuid, JSON.stringify(list, void 0, 0));
 			await notificationDB.put("_$" + fuid, "1");
 
-			{
-				const sock = sockets.get(fuid);
-				if (sock != null) {
-					sock.emit("no");
-					sock.emit("msg", chId, {
-						id: msgId,
-						msg: text,
-						uid: uid,
-						vip: vip,
-						user: id,
-						icon: icon,
-						files: []
-					});
-				}
-			}
-
-			// emit to sender is required by client gui
-			sockets.get(uid)?.emit("msg", chId, {
+			const buf = Buffer.from("\x07" + JSON.stringify([chId, {
 				id: msgId,
 				msg: text,
 				uid: uid,
@@ -1980,7 +1977,18 @@ async function handlePostMessage(secrets: string, chId: string, text: string): P
 				user: id,
 				icon: icon,
 				files: []
-			});
+			}], void 0, 0), "utf-8");
+
+			{
+				const sock = sockets.get(fuid);
+				if (sock != null) {
+					sock.send(Buffer.of(4), { compress: false });
+					sock.send(buf, { compress: true });
+				}
+			}
+
+			// emit to sender is required by client gui
+			sockets.get(uid)?.send(buf, { compress: true });
 		} else {
 			for (const mention of text.match(mentionRegex) || []) {
 				const user = mention.slice(1, 30);
@@ -2001,24 +2009,22 @@ async function handlePostMessage(secrets: string, chId: string, text: string): P
 
 					await notificationDB.put(fuid, JSON.stringify(list, void 0, 0));
 					await notificationDB.put("_$" + fuid, "1");
-					sockets.get(fuid)?.emit("no");
+					sockets.get(fuid)?.send(Buffer.of(4));
 				}
 			}
 
-			for (const uid of users) {
-				const sock = sockets.get(uid);
-				if (sock != null) {
-					sock.emit("msg", chId, {
-						id: msgId,
-						msg: text,
-						uid: uid,
-						vip: vip,
-						user: id,
-						icon: icon,
-						files: []
-					});
-				}
-			}
+			const buf = Buffer.from("\x07" + JSON.stringify([chId, {
+				id: msgId,
+				msg: text,
+				uid: uid,
+				vip: vip,
+				user: id,
+				icon: icon,
+				files: []
+			}], void 0, 0), "utf-8");
+
+			for (const uid of users)
+				sockets.get(uid)?.send(buf, { compress: true });
 		}
 	}
 }
@@ -2061,7 +2067,9 @@ async function handleEditComment(secrets: string, msgId: string, id: number, tex
 		await msgDB.close();
 	}
 
-	io.sockets.emit("comu", id, msgId, text);
+	const buf = Buffer.from("\x06" + JSON.stringify([id, msgId, text], void 0, 0), "utf-8");
+	for (const socket of sockets.values())
+		socket.send(buf, { compress: true });
 }
 
 async function handleEditMessage(secrets: string, msgId: string, chId: string, text: string): Promise<void> {
@@ -2114,10 +2122,15 @@ async function handleEditMessage(secrets: string, msgId: string, chId: string, t
 				}
 			})).suppressEmbeds(true);
 
-			io.sockets.emit("msgupd", chId, msgId, text);
+			const buf = Buffer.from("\x09" + JSON.stringify([chId, msgId, text], void 0, 0), "utf-8");
+			for (const socket of sockets.values())
+				socket.send(buf, { compress: true });
 		} else {
 			await channel.messages.delete(msgId);
-			io.sockets.emit("msgdel", chId, msgId);
+
+			const buf = Buffer.from("\x08" + JSON.stringify([chId, msgId], void 0, 0), "utf-8");
+			for (const socket of sockets.values())
+				socket.send(buf, { compress: true });
 		}
 	} else {
 		const chInfo = await optGet(chnlInfoDB, chId);
@@ -2152,11 +2165,9 @@ async function handleEditMessage(secrets: string, msgId: string, chId: string, t
 			await msgDB.close();
 		}
 
-		for (const uid of users) {
-			const sock = sockets.get(uid);
-			if (sock != null)
-				sock.emit("msgupd", chId, msgId, text);
-		}
+		const buf = Buffer.from("\x09" + JSON.stringify([chId, msgId, text], void 0, 0), "utf-8");
+		for (const uid of users)
+			sockets.get(uid)?.send(buf, { compress: true });
 	}
 }
 
@@ -2205,7 +2216,7 @@ async function handlePostFileMessage(secrets: string, chId: string, files: any[]
 		await msg.suppressEmbeds(true);
 		await msgDB.put(msgId, uid);
 
-		io.sockets.emit("msg", chId, {
+		const buf = Buffer.from("\x07" + JSON.stringify([chId, {
 			id: msgId,
 			msg: "",
 			uid: uid,
@@ -2217,7 +2228,10 @@ async function handlePostFileMessage(secrets: string, chId: string, files: any[]
 				name: f.name,
 				url: f.url
 			}))
-		});
+		}], void 0, 0), "utf-8");
+
+		for (const socket of sockets.values())
+			socket.send(buf, { compress: true });
 	} else {
 		const chInfo = await optGet(chnlInfoDB, chId);
 		if (chInfo == null)
@@ -2288,24 +2302,7 @@ async function handlePostFileMessage(secrets: string, chId: string, files: any[]
 				};
 			}
 
-			{
-				const sock = sockets.get(fuid);
-				if (sock != null) {
-					sock.emit("no");
-					sock.emit("msg", chId, {
-						id: msgId,
-						msg: "",
-						uid: uid,
-						vip: vip,
-						user: id,
-						icon: icon,
-						files: files
-					});
-				}
-			}
-
-			// emit to sender is required by client gui
-			sockets.get(uid)?.emit("msg", chId, {
+			const buf = Buffer.from("\x07" + JSON.stringify([chId, {
 				id: msgId,
 				msg: "",
 				uid: uid,
@@ -2313,7 +2310,18 @@ async function handlePostFileMessage(secrets: string, chId: string, files: any[]
 				user: id,
 				icon: icon,
 				files: files
-			});
+			}], void 0, 0), "utf-8");
+
+			{
+				const sock = sockets.get(fuid);
+				if (sock != null) {
+					sock.send(Buffer.of(4), { compress: false });
+					sock.send(buf, { compress: true });
+				}
+			}
+
+			// emit to sender is required by client gui
+			sockets.get(uid)?.send(buf, { compress: true });
 		}
 	}
 }
@@ -3049,6 +3057,108 @@ function handleFetch(path: SIOPath, data: any): Promise<any> {
 	}
 }
 
+async function handleGPTReq(socket: Socket, messages: any[]) {
+	const { llamaModelB1: b1, llamaModelB2: b2, llamaModelEOS: eos } = config;
+	let prompt: string = "";
+
+	try {
+		for (const e of messages) {
+			if (typeof e !== "object")
+				throw new Error("Message entry must be an object.");
+
+			const { role, text } = e;
+			if (typeof text !== "string")
+				throw new Error("Invalid message text: " + text);
+
+			switch (role) {
+				case "u":
+					prompt += b1 + text + eos;
+					break;
+				case "a":
+					prompt += b2 + text + eos;
+					break;
+				default:
+					throw new Error("Invalid message role: " + role);
+			}
+		}
+
+		const length = prompt.length;
+		if (length === 0)
+			throw new Error("Message must not be empty.");
+
+		if (length > 65536) {
+			const i = prompt.indexOf(eos, length - 65536);
+			prompt = i >= 0 ? prompt.slice(i + 11, length) : "";
+		}
+
+		prompt += b2;
+	} catch (err) {
+		console.error("GPT Messages Parse Error: ", err);
+		return;
+	}
+
+	await gpuLock; if (socket._readyState !== "open") return;
+
+	const controller = new AbortController();
+	const signal = controller.signal;
+	const cb = () => {
+		controller.abort("client disconnected");
+	};
+
+	gpuLock.lock();
+	socket.on("close", cb);
+
+	let context: LlamaContext | undefined;
+	let sequence: LlamaContextSequence | undefined;
+
+	try {
+		context = await model.createContext({
+			threads: 4,
+			sequences: 1,
+			batchSize: 256,
+			contextSize: 2048,
+			createSignal: signal
+		});
+		sequence = context.getSequence({
+			contextShift: {
+				size: 8192,
+				strategy: "eraseBeginning"
+			}
+		});
+
+		const tokens: Token[] = [];
+
+		for await (const token of sequence.evaluate(model.tokenize(prompt, true), {
+			seed: 0,
+			minP: 0,
+			topK: 40,
+			topP: 0.4,
+			temperature: 0.8,
+			evaluationPriority: 5
+		})) {
+			signal.throwIfAborted();
+			tokens.push(token);
+			socket.send(Buffer.from("\x0a" + model.detokenize(tokens, true), "utf-8"), { compress: true });
+		}
+	} catch (err) {
+		console.error("GPT Model Evaluation Error: ", err);
+		socket.send(Buffer.from("\x0b" + String(err), "utf-8"), { compress: true });
+	}
+
+	try {
+		if (sequence != null)
+			sequence.dispose();
+		if (context != null)
+			await context.dispose();
+	} catch (err) {
+		// ignore
+	}
+
+	gpuLock.unlock();
+	socket.off("close", cb);
+	socket.send(Buffer.of(10), { compress: false });
+}
+
 async function handleSignal(signal: string) {
 	if (__state__ === 0) {
 		__state__ = 1;
@@ -3503,7 +3613,7 @@ client.on("messageCreate", async (msg) => {
 		if (uid != null) {
 			const { id, vip, icon } = await handleUserInfo(uid);
 
-			io.sockets.emit("msg", channel, {
+			const buf = Buffer.from("\x07" + JSON.stringify([channel, {
 				id: msgId,
 				msg: text.slice(text.indexOf("\n", 1) + 1),
 				uid: uid,
@@ -3511,10 +3621,13 @@ client.on("messageCreate", async (msg) => {
 				user: id,
 				icon: icon,
 				files: files
-			});
+			}], void 0, 0), "utf-8");
+
+			for (const socket of sockets.values())
+				socket.send(buf, { compress: true });
 		}
 	} else {
-		io.sockets.emit("msg", channel, {
+		const buf = Buffer.from("\x07" + JSON.stringify([channel, {
 			id: msgId,
 			msg: text,
 			user: author.username,
@@ -3524,11 +3637,16 @@ client.on("messageCreate", async (msg) => {
 				forceStatic: true
 			}) || "https://secure.nettleweb.com/user.jpg?q=dummy",
 			files: files
-		});
+		}], void 0, 0), "utf-8");
+
+		for (const socket of sockets.values())
+			socket.send(buf, { compress: true });
 	}
 });
 client.on("messageDelete", (msg) => {
-	io.sockets.emit("msgdel", msg.channelId, msg.id);
+	const buf = Buffer.from("\x08" + JSON.stringify([msg.channelId, msg.id], void 0, 0), "utf-8");
+	for (const socket of sockets.values())
+		socket.send(buf, { compress: true });
 });
 client.on("messageUpdate", (omsg, nmsg) => {
 	const text = (nmsg.content || "").trim();
@@ -3536,10 +3654,15 @@ client.on("messageUpdate", (omsg, nmsg) => {
 	const author = omsg.author;
 	const channel = omsg.channelId;
 
-	if (author != null && author.id === user.id)
-		io.sockets.emit("msgupd", channel, msgId, text.slice(text.indexOf("\n", 1) + 1));
-	else
-		io.sockets.emit("msgupd", channel, msgId, text);
+	if (author != null && author.id === user.id) {
+		const buf = Buffer.from("\x09" + JSON.stringify([channel, msgId, text.slice(text.indexOf("\n", 1) + 1)], void 0, 0), "utf-8");
+		for (const socket of sockets.values())
+			socket.send(buf, { compress: true });
+	} else {
+		const buf = Buffer.from("\x09" + JSON.stringify([channel, msgId, text], void 0, 0), "utf-8");
+		for (const socket of sockets.values())
+			socket.send(buf, { compress: true });
+	}
 });
 
 //////////////////////////////////////////////////
@@ -3636,8 +3759,8 @@ httpServer.on("upgrade", (req, sock, head) => {
 			webproxy._onUpgradeRequest(req, sock, head, webproxyinfo);
 			break;
 		case "service.nettleweb.com":
-		case "_api-v2_.sharstonbooks.co.uk":
-			if (path.startsWith("/webapi/"))
+		case "api-v3.sharstonbooks.co.uk":
+			if (path.startsWith("/K7e8UQ1JqnTj/"))
 				eio.handleUpgrade(req as any, sock, head);
 			else
 				sock.end("Forbidden", "utf-8");
@@ -3673,174 +3796,91 @@ const eio = new Engine({
 	perMessageDeflate: true,
 	maxHttpBufferSize: 15000000
 });
-const io = new Server({
-	path: "/webapi/",
-	connectTimeout: 20000,
-	destroyUpgrade: true,
-	destroyUpgradeTimeout: 1000,
-	cleanupEmptyChildNamespaces: true
-});
 
-io.on("connection", (socket) => {
+eio.on("connection", (socket: Socket) => {
 	if (__state__ !== 0) {
-		socket.disconnect(true);
+		socket.close(true);
 		return;
 	}
-
-	let socketId: string | nul;
-
-	socket.on("disconnect", () => {
-		if (socketId != null)
-			sockets.delete(socketId);
-
-		socket.disconnect(true);
-	});
-
-	socket.on("login", (token: string) => {
-		if (typeof token !== "string" || token.length !== 2048) {
-			socket.disconnect(true);
-			return;
-		}
-
-		secretsDB.get(token).then((res) => {
-			if (typeof res === "string") {
-				socket.emit("lr", res);
-				sockets.set(socketId = res, socket);
-			} else socket.emit("le", "Token expired");
-		}).catch((err) => {
-			socket.emit("le", String(err));
-		});
-	});
-	socket.on("fetch", (id: string, path: number, data: any) => {
-		if (typeof id !== "string" || typeof path !== "number") {
-			socket.disconnect(true);
-			return;
-		}
-
-		handleFetch(path, data)
-			.then((data) => {
-				socket.emit("res", id, data);
-			}).catch((err) => {
-				console.error(err);
-				socket.emit("res", id, void 0, String(err));
-			});
-	});
-
-	socket.on("gptreq", async (messages) => {
-		if (!Array.isArray(messages)) {
-			socket.disconnect(true);
-			return;
-		}
-
-		const { llamaModelB1: b1, llamaModelB2: b2, llamaModelEOS: eos } = config;
-		let prompt: string = "";
-
-		try {
-			for (const e of messages) {
-				if (typeof e !== "object")
-					throw new Error("Message entry must be an object.");
-
-				const { role, text } = e;
-				if (typeof text !== "string")
-					throw new Error("Invalid message text: " + text);
-
-				switch (role) {
-					case "u":
-						prompt += b1 + text + eos;
-						break;
-					case "a":
-						prompt += b2 + text + eos;
-						break;
-					default:
-						throw new Error("Invalid message role: " + role);
-				}
-			}
-
-			const length = prompt.length;
-			if (length === 0)
-				throw new Error("Message must not be empty.");
-
-			if (length > 65536) {
-				const i = prompt.indexOf(eos, length - 65536);
-				prompt = i >= 0 ? prompt.slice(i + 11, length) : "";
-			}
-
-			prompt += b2;
-		} catch (err) {
-			console.error("GPT Messages Parse Error: ", err);
-			return;
-		}
-
-		await gpuLock; if (!socket.connected) return;
-
-		const controller = new AbortController();
-		const signal = controller.signal;
-		const cb = () => {
-			controller.abort("client disconnected");
-		};
-
-		gpuLock.lock();
-		socket.on("disconnect", cb);
-
-		let context: LlamaContext | undefined;
-		let sequence: LlamaContextSequence | undefined;
-
-		try {
-			context = await model.createContext({
-				threads: 4,
-				sequences: 1,
-				batchSize: 256,
-				contextSize: 2048,
-				createSignal: signal
-			});
-			sequence = context.getSequence({
-				contextShift: {
-					size: 8192,
-					strategy: "eraseBeginning"
-				}
-			});
-
-			const tokens: Token[] = [];
-
-			for await (const token of sequence.evaluate(model.tokenize(prompt, true), {
-				seed: 0,
-				minP: 0,
-				topK: 40,
-				topP: 0.4,
-				temperature: 0.8,
-				evaluationPriority: 5
-			})) {
-				signal.throwIfAborted();
-				tokens.push(token);
-				socket.emit("gptres", model.detokenize(tokens, true));
-			}
-		} catch (err) {
-			console.error("GPT Model Evaluation Error: ", err);
-			socket.emit("gpterr", String(err));
-		}
-
-		try {
-			if (sequence != null)
-				sequence.dispose();
-			if (context != null)
-				await context.dispose();
-		} catch (err) {
-			// ignore
-		}
-
-		gpuLock.unlock();
-		socket.emit("gptend");
-		socket.off("disconnect", cb);
-	});
 
 	{
 		const msg = config.announce;
 		if (msg != null)
-			socket.emit("an", msg);
+			socket.send(Buffer.from("\x03" + msg, "utf-8"), { compress: true });
 	}
-});
 
-io.bind(eio);
+	let socketId: string | undefined;
+
+	socket.on("close", () => {
+		if (socketId != null)
+			sockets.delete(socketId);
+
+		socket.close(true);
+	});
+	socket.on("message", (buf: Buffer) => {
+		switch (buf[0]) {
+			case 1: // login
+				{
+					const token = buf.toString("utf-8", 1, buf.byteLength);
+					if (token.length !== 2048) { console.log(token);
+						socket.close(true);
+						return;
+					}
+
+					secretsDB.get(token).then((res) => {
+						if (typeof res === "string") {
+							sockets.set(socketId = res, socket);
+							socket.send(Buffer.from("\x01" + res, "utf-8"), { compress: true });
+						} else socket.send(Buffer.from("\x02Token expired", "utf-8"), { compress: false });
+					}).catch((err) => {
+						socket.send(Buffer.from("\x02" + String(err), "utf-8"), { compress: true });
+					});
+				}
+				break;
+			case 2: // gpt request
+				{
+					const data = optJSON(buf.toString("utf-8", 1, buf.byteLength));
+					if (data == null || !Array.isArray(data)) {
+						socket.close(true);
+						return;
+					}
+
+					handleGPTReq(socket, data);
+				}
+				break;
+			case 3: // fetch
+				{
+					const length = buf.byteLength;
+					if (length < 11) {
+						socket.close(true);
+						return;
+					}
+
+					handleFetch(buf[9], NettleWeb.NTON.decode(buf.subarray(10, length))).then((data) => {
+						const raw = NettleWeb.NTON.encode(data);
+						const res = Buffer.alloc(raw.byteLength + 9);
+
+						res[0] = 12;
+						res.set(raw, 9);
+						res.set(buf.subarray(1, 9), 1);
+						socket.send(res, { compress: true });
+					}).catch((err) => {
+						const raw = Buffer.from(String(err), "utf-8");
+						const res = Buffer.alloc(raw.byteLength + 9);
+
+						res[0] = 13;
+						res.set(raw, 9);
+						res.set(buf.subarray(1, 9), 1);
+						socket.send(res, { compress: true });
+					});
+				}
+				break;
+			default:
+				console.error("Invalid API request ID: ", buf[0]);
+				break;
+		}
+	});
+});
 
 //////////////////////////////////////////////////
 // Error Handlers
