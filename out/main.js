@@ -191,6 +191,10 @@ function escapeHTML(text) {
         }
     });
 }
+function genGroupCode() {
+    const ch = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+    return Array.from(crypto.getRandomValues(new Uint8Array(12)), (e) => ch[(e & 63)]).join("");
+}
 function generateTOTP(key, time) {
     // Convert time step to a buffer
     const timeBuf = new DataView(new ArrayBuffer(8), 0, 8);
@@ -420,103 +424,101 @@ function handleRequest(req, res) {
                 }
                 break;
             case "/pay.xml":
-                {
-                    const a1 = (url.searchParams.get("a1") || "").trim();
-                    const a2 = (url.searchParams.get("a2") || "").trim();
-                    const c = (url.searchParams.get("c") || "").trim();
-                    const r = (url.searchParams.get("r") || "").trim();
-                    const n = (url.searchParams.get("n") || "").trim();
-                    const p = (url.searchParams.get("p") || "").trim();
-                    const i = url.searchParams.get("i") || "";
-                    const u = url.searchParams.get("u") || "";
-                    if (a1.length < 2 || c.length < 2 || r.length < 2 || n.length !== 2 || p.length < 2 || i.length < 4 || u.length !== 2048) {
-                        res.writeHead(400, "", { "Content-Type": "text/plain" });
-                        res.end("400 Bad Request", "utf-8");
-                        return;
-                    }
-                    (async () => {
-                        const uid = await optGet(secretsDB, u);
-                        if (uid == null)
-                            throw new Error("Invalid credentials");
-                        const email = (await optUserInfo(uid))?.email;
-                        if (email == null)
-                            throw new Error("Internal database error");
-                        const time = Date.now();
-                        const list = JSON.parse(fs.readFileSync("./local/store.json", "utf-8"));
-                        const orders = Object.create(null);
-                        const address = a1 + ", " + a2 + ", " + c + ", " + r + ", " + n + " (" + p + ")";
-                        for (const e of i.split(";", 60)) {
-                            for (const item of list.pros) {
-                                const id = item.date.toString(36);
-                                const user = item.user;
-                                if (e === id && item.stock > 0) {
-                                    const order = (orders[user] ||= {
-                                        id: time.toString(36) + crypto.getRandomValues(Uint16Array.of(0))[0].toString(36),
-                                        pros: [],
-                                        date: time,
-                                        state: 0,
-                                        price: 0,
-                                        seller: user,
-                                        address: address,
-                                        buyerEmail: email,
-                                        sellerEmail: ""
-                                    });
-                                    const info = order.sinfo || await optUserInfo(user);
-                                    if (info == null)
-                                        throw new Error("Internal database error");
-                                    order.sellerEmail = info.email;
-                                    order.price += item.price + ((info.paycc || "US") === n ? item.deliv1 : item.deliv2);
-                                    order.sinfo = info;
-                                    order.pros.push(id);
-                                    item.stock--;
-                                    break;
-                                }
-                            }
-                        }
-                        let html = "<ul>";
-                        for (const k of Object.keys(orders)) {
-                            const order = orders[k];
-                            const oid = order.id;
-                            {
-                                const info = order.sinfo;
-                                // Create page from template
-                                html += "<li><h3>Order ID: " + oid + "</h3><div>Items: " + order.pros.length + "</div><div>Total: <b>" + (n === "GB" ? ("\xa3" + (order.price * usd2gbp).toFixed(2)) : ("$" + order.price)) + "</b> (including additional delivery fee)</div><h4>Seller Information</h4><div>UID: " + k + "</div><div>Name: " + escapeHTML(info.name || info.id) + "</div><div>Email: " + info.email + "</div><h4>How to pay?</h4><pre>" + escapeHTML(info.paydesc || "This seller has not specified any payment methods. Please contact the seller manually via the email provided above to continue your purchase.") + "</pre></li>";
-                            }
-                            await orderDB.put(oid, JSON.stringify(order, void 0, "\t"));
-                            {
-                                const data = (await optGet(sOrderDB, k) || "");
-                                if (data.length > 0) {
-                                    const list = data.split(";");
-                                    list.unshift(oid);
-                                    await sOrderDB.put(k, list.join(";"));
-                                }
-                                else
-                                    await sOrderDB.put(k, oid);
-                            }
-                            {
-                                const data = (await optGet(bOrderDB, uid) || "");
-                                if (data.length > 0) {
-                                    const list = data.split(";");
-                                    list.unshift(oid);
-                                    await bOrderDB.put(uid, list.join(";"));
-                                }
-                                else
-                                    await bOrderDB.put(uid, oid);
-                            }
-                        }
-                        fs.writeFileSync("./local/store.json", JSON.stringify(list, void 0, "\t"), {
-                            mode: 0o600,
-                            flush: true,
-                            encoding: "utf-8"
-                        });
-                        res.writeHead(200, "", { "Content-Type": "application/xml" });
-                        res.end(paymentTemplate.replace("$LIST", html + "</ul>"), "utf-8");
-                    })().catch((err) => {
-                        console.error("Order Payment Handler Error: ", err);
-                        res.writeHead(500, "", { "Content-Type": "text/plain" });
-                        res.end("500 Internal Server Error", "utf-8");
-                    });
-                }
+                // {
+                // 	const a1 = (url.searchParams.get("a1") || "").trim();
+                // 	const a2 = (url.searchParams.get("a2") || "").trim();
+                // 	const c = (url.searchParams.get("c") || "").trim();
+                // 	const r = (url.searchParams.get("r") || "").trim();
+                // 	const n = (url.searchParams.get("n") || "").trim();
+                // 	const p = (url.searchParams.get("p") || "").trim();
+                // 	const i = url.searchParams.get("i") || "";
+                // 	const u = url.searchParams.get("u") || "";
+                // 	if (a1.length < 2 || c.length < 2 || r.length < 2 || n.length !== 2 || p.length < 2 || i.length < 4 || u.length !== 2048) {
+                // 		res.writeHead(400, "", { "Content-Type": "text/plain" });
+                // 		res.end("400 Bad Request", "utf-8");
+                // 		return;
+                // 	}
+                // 	(async () => {
+                // 		const uid = await optGet(secretsDB, u);
+                // 		if (uid == null)
+                // 			throw new Error("Invalid credentials");
+                // 		const email = (await optUserInfo(uid))?.email;
+                // 		if (email == null)
+                // 			throw new Error("Internal database error");
+                // 		const time = Date.now();
+                // 		const list = JSON.parse(fs.readFileSync("./local/store.json", "utf-8"));
+                // 		const orders: Record<string, OrderInfo> = Object.create(null);
+                // 		const address = a1 + ", " + a2 + ", " + c + ", " + r + ", " + n + " (" + p + ")";
+                // 		for (const e of i.split(";", 60)) {
+                // 			for (const item of list.pros) {
+                // 				const id = item.date.toString(36);
+                // 				const user = item.user;
+                // 				if (e === id && item.stock > 0) {
+                // 					const order = (orders[user] ||= {
+                // 						id: time.toString(36) + crypto.getRandomValues(Uint16Array.of(0))[0].toString(36),
+                // 						pros: [],
+                // 						date: time,
+                // 						state: 0,
+                // 						price: 0,
+                // 						seller: user,
+                // 						address: address,
+                // 						buyerEmail: email,
+                // 						sellerEmail: ""
+                // 					});
+                // 					const info = (order as any).sinfo || await optUserInfo(user);
+                // 					if (info == null)
+                // 						throw new Error("Internal database error");
+                // 					(order as any).sellerEmail = info.email;
+                // 					(order as any).price += item.price + ((info.paycc || "US") === n ? item.deliv1 : item.deliv2);
+                // 					(order as any).sinfo = info;
+                // 					order.pros.push(id);
+                // 					item.stock--;
+                // 					break;
+                // 				}
+                // 			}
+                // 		}
+                // 		let html: string = "<ul>";
+                // 		for (const k of Object.keys(orders)) {
+                // 			const order = orders[k];
+                // 			const oid = order.id;
+                // 			{
+                // 				const info: UserInfo = (order as any).sinfo;
+                // 				// Create page from template
+                // 				html += "<li><h3>Order ID: " + oid + "</h3><div>Items: " + order.pros.length + "</div><div>Total: <b>" + (n === "GB" ? ("\xa3" + (order.price * usd2gbp).toFixed(2)) : ("$" + order.price)) + "</b> (including additional delivery fee)</div><h4>Seller Information</h4><div>UID: " + k + "</div><div>Name: " + escapeHTML(info.name || info.id) + "</div><div>Email: " + info.email + "</div><h4>How to pay?</h4><pre>" + escapeHTML(info.paydesc || "This seller has not specified any payment methods. Please contact the seller manually via the email provided above to continue your purchase.") + "</pre></li>";
+                // 			}
+                // 			await orderDB.put(oid, JSON.stringify(order, void 0, "\t"));
+                // 			{
+                // 				const data = (await optGet(sOrderDB, k) || "");
+                // 				if (data.length > 0) {
+                // 					const list = data.split(";");
+                // 					list.unshift(oid);
+                // 					await sOrderDB.put(k, list.join(";"));
+                // 				} else await sOrderDB.put(k, oid);
+                // 			}
+                // 			{
+                // 				const data = (await optGet(bOrderDB, uid) || "");
+                // 				if (data.length > 0) {
+                // 					const list = data.split(";");
+                // 					list.unshift(oid);
+                // 					await bOrderDB.put(uid, list.join(";"));
+                // 				} else await bOrderDB.put(uid, oid);
+                // 			}
+                // 		}
+                // 		fs.writeFileSync("./local/store.json", JSON.stringify(list, void 0, "\t"), {
+                // 			mode: 0o600,
+                // 			flush: true,
+                // 			encoding: "utf-8"
+                // 		});
+                // 		res.writeHead(200, "", { "Content-Type": "application/xml" });
+                // 		res.end(paymentTemplate.replace("$LIST", html + "</ul>"), "utf-8");
+                // 	})().catch((err) => {
+                // 		console.error("Order Payment Handler Error: ", err);
+                // 		res.writeHead(500, "", { "Content-Type": "text/plain" });
+                // 		res.end("500 Internal Server Error", "utf-8");
+                // 	});
+                // }
+                res.writeHead(503, "", { "Content-Type": "text/plain" });
+                res.end("503 Service Unavailable", "utf-8");
                 break;
             case "/user.jpg":
                 {
@@ -658,7 +660,7 @@ async function fetchCDN(buf, sid, ext) {
         url.searchParams.set("e", ext);
     try {
         const res = await fetch(url.href, {
-            body: buf.buffer,
+            body: buf,
             method: "POST",
             signal: AbortSignal.timeout(10000)
         });
@@ -1203,6 +1205,8 @@ async function handleChangePassword(secrets, curPass, newPass) {
 async function handleAddFriend(secrets, fuid) {
     if (typeof secrets !== "string" || secrets.length !== 2048)
         throw new Error("Invalid token");
+    if (typeof fuid !== "string" || fuid.length < 1 || fuid.length > 50)
+        throw new Error("Invalid user ID");
     const uid = await optGet(secretsDB, secrets);
     if (uid == null)
         throw new Error("Invalid credentials");
@@ -1259,6 +1263,8 @@ async function handleAddFriend(secrets, fuid) {
 async function handleDelFriend(secrets, fuid) {
     if (typeof secrets !== "string" || secrets.length !== 2048)
         throw new Error("Invalid token");
+    if (typeof fuid !== "string" || fuid.length < 1 || fuid.length > 50)
+        throw new Error("Invalid user ID");
     const uid = await optGet(secretsDB, secrets);
     if (uid == null)
         throw new Error("Invalid credentials");
@@ -1309,10 +1315,7 @@ async function handleGetFriends(secrets, index) {
     const uid = await optGet(secretsDB, secrets);
     if (uid == null)
         throw new Error("Invalid credentials");
-    const data = await optGet(friendsDB, uid);
-    if (data == null || data.length < 1)
-        return [];
-    const list = data.split(",").slice(index, index + 10);
+    const list = (await optGet(friendsDB, uid) || null)?.split(",").slice(index, index + 10) || [];
     for (let i = 0; i < list.length; i++) {
         const uid = list[i];
         switch (uid[0]) {
@@ -1337,58 +1340,30 @@ async function handleGetFriends(secrets, index) {
     }
     return list;
 }
-async function handleNewChannel(secrets, users, name, mode) {
-    if (typeof secrets !== "string" || secrets.length !== 2048)
-        throw new Error("Invalid token");
-    if (!Array.isArray(users) || users.length < 2)
-        throw new Error("Invalid member list");
-    if (typeof name !== "string" || (name = name.trim()).length < 1)
-        throw new Error("Invalid channel name");
-    if (!Number.isSafeInteger(mode) || mode < 0 || mode > 255)
-        throw new Error("Invalid channel mode");
-    const uid = await optGet(secretsDB, secrets);
-    if (uid == null)
-        throw new Error("Invalid credentials");
-    if (users.indexOf(uid) < 0)
-        throw new Error("Member list must include the owner");
-    const chId = "m" + await genID();
-    for (const uid of users) {
-        const list = await optGet(channelsDB, uid);
-        if (list == null)
-            await channelsDB.put(uid, chId);
-        else
-            await channelsDB.put(uid, list + "," + chId);
-    }
-    await chnlInfoDB.put(chId, name + ";" + users.join(",") + ";" + mode);
-    return chId;
-}
 async function handleGetChannels(secrets) {
     if (typeof secrets !== "string" || secrets.length !== 2048)
         throw new Error("Invalid token");
     const uid = await optGet(secretsDB, secrets);
     if (uid == null)
         throw new Error("Invalid credentials");
-    const data = await optGet(channelsDB, uid) || "";
-    if (data.length < 1)
-        return [];
-    const list = data.split(",");
+    const list = (await optGet(channelsDB, uid) || null)?.split(",") || [];
     for (let i = 0; i < list.length; i++) {
-        const id = list[i];
-        const info = await optGet(chnlInfoDB, id) || "";
+        const chId = list[i];
+        const info = await optGet(chnlInfoDB, chId) || "";
         if (info.length < 1)
-            throw new Error("Internal chat database error. Missing channel: " + id);
-        const [name, users, mode] = info.split(";", 3);
+            throw new Error("Internal chat database error. Missing channel: " + chId);
+        const [name, users, mode, code] = info.split(";", 4);
         const ulist = users.split(",");
-        {
-            const i = ulist.indexOf(uid);
-            if (i < 0)
-                throw new Error("Internal chat database error. Missing owner UID");
-            ulist.splice(i, 1);
-        }
+        const index = ulist.indexOf(uid, 0);
+        if (index < 0)
+            throw new Error("Internal chat database error. Missing owner UID");
+        if (mode === "0")
+            ulist.splice(index, 1);
         list[i] = {
-            id: id,
+            id: chId,
             name: name,
             mode: mode,
+            code: code || "",
             users: ulist
         };
     }
@@ -1648,7 +1623,8 @@ async function handlePostMessage(secrets, chId, text) {
         const chInfo = await optGet(chnlInfoDB, chId);
         if (chInfo == null)
             throw new Error("Channel does not exist: " + chId);
-        const users = chInfo.split(";", 3)[1].split(",");
+        const parts = chInfo.split(";", 3);
+        const users = parts[1].split(",");
         const index = users.indexOf(uid, 0);
         if (index < 0)
             throw new Error("Invalid channel access: " + chId);
@@ -1669,7 +1645,16 @@ async function handlePostMessage(secrets, chId, text) {
             await msgDB.close();
         }
         await chatDB.put(chId, (latest + 1).toString(36));
-        if (users.length === 2) {
+        const buf = Buffer.from("\x07" + JSON.stringify([chId, {
+                id: msgId,
+                msg: text,
+                uid: uid,
+                vip: vip,
+                user: id,
+                icon: icon,
+                files: []
+            }], void 0, 0), "utf-8");
+        if (parts[2] === "0") { // dm channel
             const fuid = users[index === 0 ? 1 : 0];
             const list = JSON.parse(await optGet(notificationDB, fuid) || "[]");
             list.unshift({
@@ -1681,15 +1666,6 @@ async function handlePostMessage(secrets, chId, text) {
                 list.pop();
             await notificationDB.put(fuid, JSON.stringify(list, void 0, 0));
             await notificationDB.put("_$" + fuid, "1");
-            const buf = Buffer.from("\x07" + JSON.stringify([chId, {
-                    id: msgId,
-                    msg: text,
-                    uid: uid,
-                    vip: vip,
-                    user: id,
-                    icon: icon,
-                    files: []
-                }], void 0, 0), "utf-8");
             {
                 const sock = sockets.get(fuid);
                 if (sock != null) {
@@ -1700,7 +1676,7 @@ async function handlePostMessage(secrets, chId, text) {
             // emit to sender is required by client gui
             sockets.get(uid)?.send(buf, { compress: true });
         }
-        else {
+        else { // group channel
             for (const mention of text.match(mentionRegex) || []) {
                 const user = mention.slice(1, 30);
                 const fuid = await optGet(idDB, user);
@@ -1719,15 +1695,6 @@ async function handlePostMessage(secrets, chId, text) {
                     sockets.get(fuid)?.send(Buffer.of(4));
                 }
             }
-            const buf = Buffer.from("\x07" + JSON.stringify([chId, {
-                    id: msgId,
-                    msg: text,
-                    uid: uid,
-                    vip: vip,
-                    user: id,
-                    icon: icon,
-                    files: []
-                }], void 0, 0), "utf-8");
             for (const uid of users)
                 sockets.get(uid)?.send(buf, { compress: true });
         }
@@ -1826,7 +1793,8 @@ async function handleEditMessage(secrets, msgId, chId, text) {
         const chInfo = await optGet(chnlInfoDB, chId);
         if (chInfo == null)
             throw new Error("Channel does not exist: " + chId);
-        const users = chInfo.split(";", 3)[1].split(",");
+        const parts = chInfo.split(";", 3);
+        const users = parts[1].split(",");
         const index = users.indexOf(uid, 0);
         if (index < 0)
             throw new Error("Invalid channel access: " + chId);
@@ -1844,7 +1812,7 @@ async function handleEditMessage(secrets, msgId, chId, text) {
             const msg = await optGet(msgDB, msgId);
             if (msg == null)
                 throw new Error("Message does not exist: " + msgId);
-            if (msg.split("\0", 3)[1] !== uid)
+            if ((parts[2] === "0" || uid !== users[0]) && msg.split("\0", 3)[1] !== uid)
                 throw new Error("Invalid message access");
             await msgDB.put(msgId, chId + "\0" + uid + "\0" + (text ||= "[Message Deleted]"));
             await msgDB.close();
@@ -1852,6 +1820,160 @@ async function handleEditMessage(secrets, msgId, chId, text) {
         const buf = Buffer.from("\x09" + JSON.stringify([chId, msgId, text], void 0, 0), "utf-8");
         for (const uid of users)
             sockets.get(uid)?.send(buf, { compress: true });
+    }
+}
+async function handleNewDMChannel(secrets, user) {
+    if (typeof secrets !== "string" || secrets.length !== 2048)
+        throw new Error("Invalid token");
+    if (typeof user !== "string" || user.length < 1 || user.length > 50)
+        throw new Error("Invalid user ID");
+    const uid = await optGet(secretsDB, secrets);
+    if (uid == null)
+        throw new Error("Invalid credentials");
+    if (await optUserInfo(user) == null)
+        throw new Error("User does not exist: " + user);
+    const chId = "m" + await genID();
+    {
+        const list = await optGet(channelsDB, uid);
+        await channelsDB.put(uid, list == null ? chId : list + "," + chId);
+    }
+    {
+        const list = await optGet(channelsDB, user);
+        await channelsDB.put(user, list == null ? chId : list + "," + chId);
+    }
+    await chnlInfoDB.put(chId, "dm_channel;" + uid + "," + user + ";0");
+    return chId;
+}
+async function handleNewGroupChat(secrets, name) {
+    if (typeof secrets !== "string" || secrets.length !== 2048)
+        throw new Error("Invalid token");
+    if (typeof name !== "string" || name.length < 2 || name.length > 30 || name.indexOf(";", 0) >= 0)
+        throw new Error("Invalid channel name");
+    const uid = await optGet(secretsDB, secrets);
+    if (uid == null)
+        throw new Error("Invalid credentials");
+    const chId = "m" + await genID();
+    const code = genGroupCode();
+    const text = `Welcome to ${name}! This is the beginning of this channel.
+
+You can invite more people into your group by sharing the link below:
+Invite Code: ${code}
+Invite Link: not available
+`;
+    {
+        const list = await optGet(channelsDB, uid);
+        await channelsDB.put(uid, list == null ? chId : list + "," + chId);
+    }
+    {
+        const msgDB = chatDB.sublevel("msg_" + chId, {
+            separator: "\0",
+            keyEncoding: "utf8",
+            valueEncoding: "utf8"
+        });
+        await msgDB.open({
+            passive: false,
+            errorIfExists: false,
+            createIfMissing: true
+        });
+        await msgDB.put("000000000000", chId + "\0" + uid + "\0" + text);
+        await msgDB.close();
+    }
+    await chatDB.put(chId, "1");
+    await chnlInfoDB.put(chId, name + ";" + uid + ";1;" + code);
+    await groupCodeDB.put(code, chId);
+    return {
+        id: chId,
+        name: name,
+        code: code,
+        users: [uid]
+    };
+}
+async function handleGetGroupUsers(secrets, chId, i) {
+    if (typeof secrets !== "string" || secrets.length !== 2048)
+        throw new Error("Invalid token");
+    if (typeof chId !== "string" || chId.length < 2)
+        throw new Error("Invalid channel ID");
+    const uid = await optGet(secretsDB, secrets);
+    if (uid == null)
+        throw new Error("Invalid credentials");
+    const chInfo = await optGet(chnlInfoDB, chId);
+    if (chInfo == null)
+        throw new Error("Channel does not exist: " + chId);
+    const users = chInfo.split(";", 3)[1].split(",");
+    if (users.indexOf(uid, 0) < 0)
+        throw new Error("Invalid channel access");
+    const list = users.slice(i, i + 10);
+    for (let i = 0; i < list.length; i++)
+        list[i] = await handleUserInfo(list[i]);
+    return list;
+}
+async function handleJoinGroupChat(secrets, code) {
+    if (typeof secrets !== "string" || secrets.length !== 2048)
+        throw new Error("Invalid token");
+    if (typeof code !== "string" || code.length !== 12)
+        throw new Error("Invalid invite code");
+    const uid = await optGet(secretsDB, secrets);
+    if (uid == null)
+        throw new Error("Invalid credentials");
+    const chId = await optGet(groupCodeDB, code);
+    if (chId == null)
+        throw new Error("Invite code invalid or expired");
+    const chInfo = await optGet(chnlInfoDB, chId);
+    if (chInfo == null)
+        throw new Error("Internal chat database error. Missing channel: " + chId);
+    const parts = chInfo.split(";", 3);
+    const users = parts[1].split(",");
+    if (users.indexOf(uid, 0) >= 0)
+        return; // prevent duplicated members
+    users.push(uid);
+    await chnlInfoDB.put(chId, parts[0] + ";" + users.join(",") + ";1;" + code);
+    {
+        const list = (await optGet(channelsDB, uid) || null)?.split(",");
+        if (list != null && list.length > 0) {
+            list.push(chId);
+            await channelsDB.put(uid, list.join(","));
+        }
+        else
+            await channelsDB.put(uid, chId);
+    }
+    return {
+        id: chId,
+        name: parts[0],
+        mode: "1",
+        users: users
+    };
+}
+async function handleLeaveGroupChat(secrets, chId) {
+    if (typeof secrets !== "string" || secrets.length !== 2048)
+        throw new Error("Invalid token");
+    if (typeof chId !== "string" || chId.length < 2)
+        throw new Error("Invalid channel ID");
+    const uid = await optGet(secretsDB, secrets);
+    if (uid == null)
+        throw new Error("Invalid credentials");
+    const chInfo = await optGet(chnlInfoDB, chId);
+    if (chInfo == null)
+        throw new Error("Channel does not exist: " + chId);
+    {
+        const parts = chInfo.split(";", 4);
+        if (parts[2] !== "1")
+            throw new Error("Invalid channel type");
+        const users = parts[1].split(",");
+        const index = users.indexOf(uid, 0);
+        if (index < 0)
+            return; // nothing to do as the user is not in the group
+        users.splice(index, 1);
+        await chnlInfoDB.put(chId, parts[0] + ";" + users.join(",") + ";1;" + parts[3]);
+    }
+    {
+        const list = (await optGet(channelsDB, uid) || null)?.split(",");
+        if (list == null)
+            throw new Error("Internal chat database error");
+        const index = list.indexOf(chId, 0);
+        if (index < 0)
+            throw new Error("Internal chat database error: invalid user state");
+        list.splice(index, 1);
+        await channelsDB.put(uid, list.join(","));
     }
 }
 async function handlePostFileMessage(secrets, chId, files) {
@@ -1911,15 +2033,16 @@ async function handlePostFileMessage(secrets, chId, files) {
         const chInfo = await optGet(chnlInfoDB, chId);
         if (chInfo == null)
             throw new Error("Channel does not exist: " + chId);
-        const users = chInfo.split(";", 3)[1].split(",");
+        const parts = chInfo.split(";", 3);
+        const users = parts[1].split(",");
         const index = users.indexOf(uid, 0);
         if (index < 0)
             throw new Error("Invalid channel access: " + chId);
         for (let i = 0; i < files.length; i++) {
             const file = files[i];
             const name = file.name;
-            const ext = Path.extname(name);
-            const url = await fetchCDN(file.attachment, "", (ext !== "." && ext.length < 10 && userRegex.test(ext.slice(1))) ? ext : "null");
+            const ext = Path.extname(name);const dext= (ext !== "." && ext.length < 10 && userRegex.test(ext.slice(1))) ? ext : "null"; console.log(dext);
+            const url = await fetchCDN(file.attachment, "", dext);
             if (url == null)
                 throw new Error("Failed to upload file to storage server.");
             if (url.slice(0, 3) !== "/r/")
@@ -1943,7 +2066,16 @@ async function handlePostFileMessage(secrets, chId, files) {
             await msgDB.close();
         }
         await chatDB.put(chId, (latest + 1).toString(36));
-        if (users.length === 2) {
+        const buf = Buffer.from("\x07" + JSON.stringify([chId, {
+                id: msgId,
+                msg: "",
+                uid: uid,
+                vip: vip,
+                user: id,
+                icon: icon,
+                files: files
+            }], void 0, 0), "utf-8");
+        if (parts[2] === "0") { // dm channel
             const fuid = users[index === 0 ? 1 : 0];
             const list = JSON.parse(await optGet(notificationDB, fuid) || "[]");
             list.unshift({
@@ -1963,15 +2095,6 @@ async function handlePostFileMessage(secrets, chId, files) {
                     url: new URL(url, "https://cdn.unbioctium.com/").href
                 };
             }
-            const buf = Buffer.from("\x07" + JSON.stringify([chId, {
-                    id: msgId,
-                    msg: "",
-                    uid: uid,
-                    vip: vip,
-                    user: id,
-                    icon: icon,
-                    files: files
-                }], void 0, 0), "utf-8");
             {
                 const sock = sockets.get(fuid);
                 if (sock != null) {
@@ -1981,6 +2104,10 @@ async function handlePostFileMessage(secrets, chId, files) {
             }
             // emit to sender is required by client gui
             sockets.get(uid)?.send(buf, { compress: true });
+        }
+        else {
+            for (const uid of users)
+                sockets.get(uid)?.send(buf, { compress: true });
         }
     }
 }
@@ -2540,8 +2667,6 @@ function handleFetch(path, data) {
             return handleDelFriend(data[0], data[1]);
         case 26 /* SIOPath.getfriends */:
             return handleGetFriends(data[0], data[1]);
-        case 30 /* SIOPath.newchannel */:
-            return handleNewChannel(data[0], data[1], data[2], data[3]);
         case 27 /* SIOPath.getchannels */:
             return handleGetChannels(data);
         case 58 /* SIOPath.getcomments */:
@@ -2556,6 +2681,16 @@ function handleFetch(path, data) {
             return handleEditComment(data[0], data[1], data[2], data[3]);
         case 62 /* SIOPath.editmessage */:
             return handleEditMessage(data[0], data[1], data[2], data[3]);
+        case 69 /* SIOPath.newdmchannel */:
+            return handleNewDMChannel(data[0], data[1]);
+        case 68 /* SIOPath.newgroupchat */:
+            return handleNewGroupChat(data[0], data[1]);
+        case 72 /* SIOPath.getgroupusers */:
+            return handleGetGroupUsers(data[0], data[1], data[2]);
+        case 70 /* SIOPath.joingroupchat */:
+            return handleJoinGroupChat(data[0], data[1]);
+        case 71 /* SIOPath.leavegroupchat */:
+            return handleLeaveGroupChat(data[0], data[1]);
         case 12 /* SIOPath.postFileMessage */:
             return handlePostFileMessage(data[0], data[1], data[2]);
         case 7 /* SIOPath.requestmessages */:
@@ -2716,6 +2851,7 @@ async function handleSignal(signal) {
         await friendsDB.close();
         await chnlInfoDB.close();
         await channelsDB.close();
+        await groupCodeDB.close();
         await notificationDB.close();
         await client.destroy();
         await userDB.close();
@@ -2812,7 +2948,7 @@ tick(true); // let it go! don't add await here!
 const ytProxy = subprocess.spawn("java", [
     "-Xms256m",
     "-Xmx1024m",
-    "-jar", Path.resolve("./res/ytproxy-0.1.0.jar"),
+    "-jar", Path.resolve("./res/YTProxy-0.1.0.jar"),
     "-host", "127.0.0.1",
     "-port", "8080",
     "-proxy", config.ytProxy
@@ -2967,6 +3103,11 @@ const channelsDB = chatDB.sublevel("1", {
     keyEncoding: "utf8",
     valueEncoding: "utf8"
 });
+const groupCodeDB = chatDB.sublevel("5", {
+    separator: "\t",
+    keyEncoding: "utf8",
+    valueEncoding: "utf8"
+});
 const notificationDB = chatDB.sublevel("n", {
     separator: "\t",
     keyEncoding: "utf8",
@@ -2993,6 +3134,11 @@ await chnlInfoDB.open({
     createIfMissing: true
 });
 await channelsDB.open({
+    passive: false,
+    errorIfExists: false,
+    createIfMissing: true
+});
+await groupCodeDB.open({
     passive: false,
     errorIfExists: false,
     createIfMissing: true
@@ -3179,8 +3325,12 @@ const httpServer = https.createServer({
     cert: fs.readFileSync("./local/ssl/cert.txt", "utf-8"),
     noDelay: false,
     keepAlive: false,
+    minVersion: "TLSv1.3",
+    maxVersion: "TLSv1.3",
     maxHeaderSize: 32768,
-    requestTimeout: 15000
+    requestTimeout: 15000,
+    rejectUnauthorized: true,
+    joinDuplicateHeaders: true
 }, void 0);
 httpServer.on("secureConnection", (sock) => {
     if (unsafeIP(sock.remoteAddress))
@@ -3254,11 +3404,10 @@ eio.on("connection", (socket) => {
         if (msg != null)
             socket.send(Buffer.from("\x03" + msg, "utf-8"), { compress: true });
     }
-    let socketId;
+    let socketId = process.hrtime.bigint().toString(36);
     socket.on("close", () => {
-        if (socketId != null)
-            sockets.delete(socketId);
         socket.close(true);
+        sockets.delete(socketId);
     });
     socket.on("message", (buf) => {
         switch (buf[0]) {
@@ -3266,12 +3415,12 @@ eio.on("connection", (socket) => {
                 {
                     const token = buf.toString("utf-8", 1, buf.byteLength);
                     if (token.length !== 2048) {
-                        console.log(token);
                         socket.close(true);
                         return;
                     }
                     secretsDB.get(token).then((res) => {
                         if (typeof res === "string") {
+                            sockets.delete(socketId);
                             sockets.set(socketId = res, socket);
                             socket.send(Buffer.from("\x01" + res, "utf-8"), { compress: true });
                         }
@@ -3321,6 +3470,7 @@ eio.on("connection", (socket) => {
                 break;
         }
     });
+    sockets.set(socketId, socket);
 });
 //////////////////////////////////////////////////
 // Error Handlers
