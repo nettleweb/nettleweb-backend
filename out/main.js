@@ -2041,8 +2041,8 @@ async function handlePostFileMessage(secrets, chId, files) {
         for (let i = 0; i < files.length; i++) {
             const file = files[i];
             const name = file.name;
-            const ext = Path.extname(name);const dext= (ext !== "." && ext.length < 10 && userRegex.test(ext.slice(1))) ? ext : "null"; console.log(dext);
-            const url = await fetchCDN(file.attachment, "", dext);
+            const ext = Path.extname(name);
+            const url = await fetchCDN(file.attachment, "", (ext !== "." && ext.length < 10 && userRegex.test(ext.slice(1))) ? ext : "null");
             if (url == null)
                 throw new Error("Failed to upload file to storage server.");
             if (url.slice(0, 3) !== "/r/")
@@ -2066,6 +2066,14 @@ async function handlePostFileMessage(secrets, chId, files) {
             await msgDB.close();
         }
         await chatDB.put(chId, (latest + 1).toString(36));
+        for (let i = 0; i < files.length; i++) {
+            const [name, type, url] = files[i].split(";", 3);
+            files[i] = {
+                name: name,
+                type: type,
+                url: new URL(url, "https://cdn.unbioctium.com/").href
+            };
+        }
         const buf = Buffer.from("\x07" + JSON.stringify([chId, {
                 id: msgId,
                 msg: "",
@@ -2087,14 +2095,6 @@ async function handlePostFileMessage(secrets, chId, files) {
                 list.pop();
             await notificationDB.put(fuid, JSON.stringify(list, void 0, 0));
             await notificationDB.put("_$" + fuid, "1");
-            for (let i = 0; i < files.length; i++) {
-                const [name, type, url] = files[i].split(";", 3);
-                files[i] = {
-                    name: name,
-                    type: type,
-                    url: new URL(url, "https://cdn.unbioctium.com/").href
-                };
-            }
             {
                 const sock = sockets.get(fuid);
                 if (sock != null) {

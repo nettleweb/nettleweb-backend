@@ -2432,6 +2432,15 @@ async function handlePostFileMessage(secrets: string, chId: string, files: any[]
 
 		await chatDB.put(chId, (latest + 1).toString(36));
 
+		for (let i = 0; i < files.length; i++) {
+			const [name, type, url] = files[i].split(";", 3);
+			files[i] = {
+				name: name,
+				type: type,
+				url: new URL(url, "https://cdn.unbioctium.com/").href
+			};
+		}
+
 		const buf = Buffer.from("\x07" + JSON.stringify([chId, {
 			id: msgId,
 			msg: "",
@@ -2457,15 +2466,6 @@ async function handlePostFileMessage(secrets: string, chId: string, files: any[]
 
 			await notificationDB.put(fuid, JSON.stringify(list, void 0, 0));
 			await notificationDB.put("_$" + fuid, "1");
-
-			for (let i = 0; i < files.length; i++) {
-				const [name, type, url] = files[i].split(";", 3);
-				files[i] = {
-					name: name,
-					type: type,
-					url: new URL(url, "https://cdn.unbioctium.com/").href
-				};
-			}
 
 			{
 				const sock = sockets.get(fuid);
