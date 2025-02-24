@@ -53,14 +53,17 @@ declare global {
 	}
 
 	export const enum SIOPath {
+		noop = 255,
+
 		// basic account operations
 		login = 0,
 		login2 = 10,
 		register = 11,
 		verifyemail = 17,
 		verifyemail2 = 18,
-		resetpassword = 21,
 		revokesecrets = 43,
+		resetpassword = 21,
+		resetpassword2 = 76,
 		enabletwofactor = 44,
 		verifytwofactor = 45,
 		disabletwofactor = 46,
@@ -86,9 +89,12 @@ declare global {
 		editmessage = 62,
 		newdmchannel = 69,
 		newgroupchat = 68,
+		getgroupinfo = 73,
 		getgroupusers = 72,
+		kickgroupuser = 75,
 		joingroupchat = 70,
 		leavegroupchat = 71,
+		changegroupname = 74,
 		postFileMessage = 12,
 		requestmessages = 7,
 		requestchannels = 22,

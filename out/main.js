@@ -2,12 +2,10 @@ import fs from "fs";
 import dns from "dns";
 import Path from "path";
 import https from "https";
-import eiows from "eiows";
 import crypto from "crypto";
 import process from "process";
 import NettleWeb from "@nettleweb/core";
 import subprocess from "child_process";
-import hammerhead from "testcafe-hammerhead";
 import * as discord from "discord.js";
 import * as nodemailer from "nodemailer";
 import { Server as Engine } from "engine.io";
@@ -43,7 +41,7 @@ async function tick(firstTime) {
                 throw new Error("Remote returned unexpected response");
         }
         {
-            const res = await fetch("https://api.cloudflare.com/client/v4/zones/57c5f63c270b082eb501284db92505fb/dns_records/b9572792e9bcc417aaee41d939ce7372", {
+            const res = await fetch("https://api.cloudflare.com/client/v4/zones/57c5f63c270b082eb501284db92505fb/dns_records/fa67c7b96c05fd706d81e82f7509233c", {
                 body: JSON.stringify({
                     ttl: 300,
                     type: "A",
@@ -198,10 +196,10 @@ function genGroupCode() {
 function generateTOTP(key, time) {
     // Convert time step to a buffer
     const timeBuf = new DataView(new ArrayBuffer(8), 0, 8);
-    timeBuf.setBigUint64(0, BigInt(Math.floor(time / 30000)), false);
+    timeBuf.setBigUint64(0, BigInt(time) / 30000n, false);
     // Create a HMAC-SHA1 hash
     const hmac = crypto.createHmac("sha1", NettleWeb.Base32.decode(key));
-    hmac.update(timeBuf);
+    hmac.update(new Uint8Array(timeBuf.buffer, 0, 8));
     const hash = hmac.digest();
     const offset = hash[hash.length - 1] & 0xf;
     return (((hash[offset] & 0x7f) << 24 |
@@ -219,27 +217,14 @@ function handleRequest(req, res) {
         res.end("400 Bad Request", "utf-8");
         return;
     }
-    switch (host) {
-        case "x.linu.gq":
-        case "x.linu.gq:443":
-            if (!(headers["user-agent"] || "").startsWith("Mozilla/5.0 ") || (headers["sec-fetch-site"] !== "same-origin" && headers["sec-fetch-dest"] !== "embed")) {
-                res.writeHead(404, "", { "Content-Type": "text/plain", "Refresh": "0;url=https://nettleweb.com/" });
-                res.end("404 Not Found", "utf-8");
-                return;
-            }
-            webproxy._onRequest(req, res, webproxyinfo);
-            return;
-        case "service.nettleweb.com":
-        case "api-v3.sharstonbooks.co.uk":
-            if (!(headers["user-agent"] || "").startsWith("Mozilla/5.0 ") || !rawPath.startsWith("/K7e8UQ1JqnTj/")) {
-                res.writeHead(404, "", { "Content-Type": "text/plain" });
-                res.end("404 Not Found", "utf-8");
-                return;
-            }
+    if (host === "service.nettleweb.com" || host === "api-v3.sharstonbooks.co.uk") {
+        if (!(headers["user-agent"] || "").startsWith("Mozilla/5.0 ") || !rawPath.startsWith("/K7e8UQ1JqnTj/")) {
+            res.writeHead(404, "", { "Content-Type": "text/plain" });
+            res.end("404 Not Found", "utf-8");
+        }
+        else
             eio.handleRequest(req, res);
-            return;
-        default:
-            break;
+        return;
     }
     switch (method) {
         case "GET":
@@ -325,6 +310,22 @@ function handleRequest(req, res) {
                                 .replace("$TITLE", "NettleWeb Videos")
                                 .replace("$CONTENT", "<h1>Videos</h1><div>Loading...</div><h2>Popular</h2><div>Loading...</div><h2>Trending</h2><div>Loading...</div><h2>Newly Added</h2><div>Loading...</div>"), "utf-8");
                             break;
+                        case "/terms":
+                            res.writeHead(200, "", { "Content-Type": "text/plain" });
+                            res.end(fs.readFileSync("./res/terms.html", "utf-8"), "utf-8");
+                            break;
+                        case "/privacy":
+                            res.writeHead(200, "", { "Content-Type": "text/plain" });
+                            res.end(fs.readFileSync("./res/privacy.html", "utf-8"), "utf-8");
+                            break;
+                        case "/feedback":
+                            res.writeHead(200, "", { "Content-Type": "text/plain" });
+                            res.end(redirectTemplate.replace("$URL", "https://docs.google.com/forms/d/e/1FAIpQLSfm3Fzhp1R4GCidei6l-FEA2yujuXuUBf_Sd50EJ5J7GN02oQ/viewform?embedded=true"), "utf-8");
+                            break;
+                        case "/reportbug":
+                            res.writeHead(200, "", { "Content-Type": "text/plain" });
+                            res.end(redirectTemplate.replace("$URL", "https://github.com/nettleweb/nettleweb/issues/new"), "utf-8");
+                            break;
                         default:
                             switch (path.slice(0, 3)) {
                                 case "/u/":
@@ -375,27 +376,67 @@ function handleRequest(req, res) {
                                 const user = path.slice(2);
                                 if (user.length <= 50) {
                                     optGet(idDB, user).then((uid) => {
-                                        if (uid == null) {
+                                        if (uid != null) {
+                                            res.writeHead(200, "", { "Content-Type": "text/plain" });
+                                            res.end(nettleTemplate
+                                                .replace("$KW", "")
+                                                .replace("$DESC", "View @" + user + "'s profile at NettleWeb; Join NettleWeb today to play, chat and share within our community!")
+                                                .replace("$LINK", "https://nettleweb.com/@" + user)
+                                                .replace("$TITLE", "NettleWeb")
+                                                .replace("$CONTENT", "<h1> - NettleWeb -  User Profile -- @" + user + "</h1><hr /><br /><div>Loading...</div>"), "utf-8");
+                                        }
+                                        else {
                                             res.writeHead(404, "", { "Content-Type": "text/plain" });
                                             res.end("404 Not Found", "utf-8");
-                                            return;
                                         }
-                                        res.writeHead(200, "", { "Content-Type": "text/plain" });
-                                        res.end(nettleTemplate
-                                            .replace("$KW", "")
-                                            .replace("$DESC", "View @" + user + "'s profile at NettleWeb; Join NettleWeb today to play, chat and share within our community!")
-                                            .replace("$LINK", "https://nettleweb.com/@" + user)
-                                            .replace("$TITLE", "NettleWeb")
-                                            .replace("$CONTENT", "<h1> - NettleWeb -  User Profile -- @" + user + "</h1><hr /><br /><div>Loading...</div>"), "utf-8");
                                     });
                                 }
                                 else {
                                     res.writeHead(404, "", { "Content-Type": "text/plain" });
                                     res.end("404 Not Found", "utf-8");
                                 }
-                                return;
                             }
-                            if (path.indexOf(".", 1) < 0 && path.indexOf("/", 1) < 0 && path.length > 4 && path.length < 20) {
+                            else if (path.slice(0, 6) === "/join/") {
+                                const code = path.slice(6);
+                                if (code.length === 12) {
+                                    optGet(groupCodeDB, code).then((chId) => {
+                                        if (chId != null) {
+                                            res.writeHead(200, "", { "Content-Type": "text/plain" });
+                                            res.end(nettleTemplate
+                                                .replace("$KW", "")
+                                                .replace("$DESC", "Join the private group channel through this invite!")
+                                                .replace("$LINK", "https://nettleweb.com/join/" + code)
+                                                .replace("$TITLE", "NettleWeb")
+                                                .replace("$CONTENT", "<div>Loading...</div>"), "utf-8");
+                                        }
+                                        else {
+                                            res.writeHead(404, "", { "Content-Type": "text/plain" });
+                                            res.end("404 Not Found", "utf-8");
+                                        }
+                                    });
+                                }
+                                else {
+                                    res.writeHead(404, "", { "Content-Type": "text/plain" });
+                                    res.end("404 Not Found", "utf-8");
+                                }
+                            }
+                            else if (path.slice(0, 7) === "/reset/") {
+                                const token = path.slice(7);
+                                if (token.length === 256) {
+                                    res.writeHead(200, "", { "Content-Type": "text/plain", "X-Robots-Tag": "noindex" });
+                                    res.end(nettleTemplate
+                                        .replace("$KW", "")
+                                        .replace("$DESC", "")
+                                        .replace("$LINK", "https://nettleweb.com/")
+                                        .replace("$TITLE", "NettleWeb")
+                                        .replace("$CONTENT", "<div>Loading...</div>"), "utf-8");
+                                }
+                                else {
+                                    res.writeHead(404, "", { "Content-Type": "text/plain" });
+                                    res.end("404 Not Found", "utf-8");
+                                }
+                            }
+                            else if (path.indexOf(".", 1) < 0 && path.indexOf("/", 1) < 0 && path.length > 4 && path.length < 20) {
                                 const id = parseInt(path.slice(1), 36);
                                 if (Number.isSafeInteger(id) && id > 0) {
                                     for (const { name, date, desc } of gameList) {
@@ -416,9 +457,13 @@ function handleRequest(req, res) {
                                         }
                                     }
                                 }
+                                res.writeHead(404, "", { "Content-Type": "text/plain" });
+                                res.end("404 Not Found", "utf-8");
                             }
-                            res.writeHead(404, "", { "Content-Type": "text/plain" });
-                            res.end("404 Not Found", "utf-8");
+                            else {
+                                res.writeHead(404, "", { "Content-Type": "text/plain" });
+                                res.end("404 Not Found", "utf-8");
+                            }
                             break;
                     }
                 }
@@ -556,56 +601,6 @@ function handleRequest(req, res) {
                         res.writeHead(404, "", { "Content-Type": "text/plain" });
                         res.end("404 Not Found", "utf-8");
                     }
-                }
-                break;
-            case "/reset":
-                {
-                    const token = url.searchParams.get("token");
-                    if (token == null || token.length < 100 || token.length > 10000) {
-                        res.writeHead(400, "", { "Content-Type": "text/plain" });
-                        res.end("400 Bad Request (invalid access token)", "utf-8");
-                        return;
-                    }
-                    res.writeHead(200, "", { "Content-Type": "application/xml" });
-                    res.end(resetTemplate.replace("$TOKEN", token), "utf-8");
-                }
-                break;
-            case "/resets2":
-                {
-                    const pas = url.searchParams.get("p");
-                    const tok = url.searchParams.get("t");
-                    if (pas == null || tok == null || pas.length < 8 || pas.length > 30 || tok.length < 100 || tok.length > 10000) {
-                        res.writeHead(400, "", { "Content-Type": "text/plain" });
-                        res.end("400 Bad Request", "utf-8");
-                        return;
-                    }
-                    const now = Date.now();
-                    for (let i = 0; i < verifyEmailCodes.length; i++) {
-                        const it = verifyEmailCodes[i];
-                        if ("uid" in it && it.code === tok) {
-                            if ((now - it.date) > 300000)
-                                break;
-                            verifyEmailCodes.splice(i, 1);
-                            const uid = it.uid;
-                            (async () => {
-                                const info = await optUserInfo(uid);
-                                if (info == null)
-                                    throw new Error("Internal database error");
-                                info.password = pas;
-                                await putUserInfo(uid, info);
-                            })().then(() => {
-                                res.writeHead(200, "", { "Content-Type": "text/plain", "Refresh": "0;url=https://nettleweb.com/" });
-                                res.end("Success!", "utf-8");
-                            }).catch((err) => {
-                                console.error("password reset handler error: ", err);
-                                res.writeHead(500, "", { "Content-Type": "text/plain" });
-                                res.end("500 Internal Server Error", "utf-8");
-                            });
-                            return;
-                        }
-                    }
-                    res.writeHead(400, "", { "Content-Type": "text/plain" });
-                    res.end("400 Bad Request (token invalid or expired)", "utf-8");
                 }
                 break;
             case "/robots.txt":
@@ -924,38 +919,6 @@ async function handleVerifyEmail2(secrets, code) {
     }
     throw new Error("Invalid request");
 }
-async function handleResetPassword(email) {
-    if (typeof email !== "string" || email.length < 6 || email.length > 320 || !emailRegex.test(email))
-        throw new Error("Invalid email");
-    const uid = await optGet(emailDB, email);
-    if (uid == null)
-        throw new Error("No users found with the email: " + email);
-    const now = Date.now();
-    for (let i = 0; i < verifyEmailCodes.length; i++) {
-        const it = verifyEmailCodes[i];
-        if (it.email === email)
-            return;
-        if ((now - it.date) > 300000) // expired
-            verifyEmailCodes.splice(i, 1);
-    }
-    const code = crypto.getRandomValues(Buffer.alloc(256)).toString("base64");
-    await transport.sendMail({
-        to: email,
-        from: "NettleWeb <noreply@nettleweb.com>",
-        date: new Date(now),
-        html: resetEmailTemplate.replace("$TOKEN", encodeURIComponent(code)),
-        sender: "noreply@nettleweb.com",
-        subject: "Reset Password",
-        priority: "normal",
-        textEncoding: "base64"
-    });
-    verifyEmailCodes.push({
-        uid: uid,
-        date: now,
-        code: code,
-        email: email
-    });
-}
 async function handleRevokeSecrets(secrets) {
     if (typeof secrets !== "string" || secrets.length !== 2048)
         throw new Error("Invalid token");
@@ -977,6 +940,63 @@ async function handleRevokeSecrets(secrets) {
     await putUserInfo(uid, info);
     // return new access token to the client
     return secrets;
+}
+async function handleResetPassword(email) {
+    if (typeof email !== "string" || email.length < 6 || email.length > 320 || !emailRegex.test(email))
+        throw new Error("Invalid email");
+    const uid = await optGet(emailDB, email);
+    if (uid == null)
+        throw new Error("No users found with the email: " + email);
+    const now = Date.now();
+    for (let i = 0; i < verifyEmailCodes.length; i++) {
+        const it = verifyEmailCodes[i];
+        if (it.email === email)
+            return;
+        if ((now - it.date) > 300000) // expired
+            verifyEmailCodes.splice(i, 1);
+    }
+    let code = "";
+    for (const n of crypto.getRandomValues(new Uint8Array(new ArrayBuffer(128), 0, 128)))
+        code += n.toString(16).padStart(2, "0");
+    await transport.sendMail({
+        to: email,
+        from: "NettleWeb <noreply@nettleweb.com>",
+        date: new Date(now),
+        html: resetEmailTemplate.replace("$TOKEN", encodeURIComponent(code)),
+        sender: "noreply@nettleweb.com",
+        subject: "Reset Password",
+        priority: "normal",
+        textEncoding: "base64"
+    });
+    verifyEmailCodes.push({
+        uid: uid,
+        date: now,
+        code: code,
+        email: email
+    });
+}
+async function handleResetPassword2(token, pass) {
+    if (typeof token !== "string" || token.length !== 256)
+        throw new Error("Invalid token");
+    if (typeof pass !== "string" || pass.length < 8 || pass.length > 30)
+        throw new Error("Invalid password");
+    const now = Date.now();
+    for (let i = 0; i < verifyEmailCodes.length; i++) {
+        const it = verifyEmailCodes[i];
+        if ("uid" in it && it.code === token) {
+            if ((now - it.date) > 300000)
+                break;
+            verifyEmailCodes.splice(i, 1);
+            const uid = it.uid;
+            const info = await optUserInfo(uid);
+            if (info == null)
+                throw new Error("Internal database error");
+            info.password = pass;
+            await putUserInfo(uid, info);
+            return;
+        }
+    }
+    throw new Error("Token invalid or expired");
 }
 async function handleEnableTwoFactor(secrets, key, otp) {
     if (typeof secrets !== "string" || secrets.length !== 2048)
@@ -1858,7 +1878,7 @@ async function handleNewGroupChat(secrets, name) {
 
 You can invite more people into your group by sharing the link below:
 Invite Code: ${code}
-Invite Link: not available
+Invite Link: https://nettleweb.com/join/${code}
 `;
     {
         const list = await optGet(channelsDB, uid);
@@ -1888,6 +1908,25 @@ Invite Link: not available
         users: [uid]
     };
 }
+async function handleGetGroupInfo(code) {
+    if (typeof code !== "string" || code.length !== 12)
+        throw new Error("Invalid invite code");
+    const chId = await optGet(groupCodeDB, code);
+    if (chId == null)
+        throw new Error("Invite code invalid or expired");
+    const chInfo = await optGet(chnlInfoDB, chId);
+    if (chInfo == null)
+        throw new Error("Internal chat database error. Missing channel: " + chId);
+    const [name, users, mode] = chInfo.split(";", 3);
+    if (mode !== "1")
+        throw new Error("Invalid channel type");
+    return {
+        id: chId,
+        name: name,
+        // only return the number of users here for better protection
+        users: users.split(",").length
+    };
+}
 async function handleGetGroupUsers(secrets, chId, i) {
     if (typeof secrets !== "string" || secrets.length !== 2048)
         throw new Error("Invalid token");
@@ -1907,6 +1946,41 @@ async function handleGetGroupUsers(secrets, chId, i) {
         list[i] = await handleUserInfo(list[i]);
     return list;
 }
+async function handleKickGroupUser(secrets, chId, fuid) {
+    if (typeof secrets !== "string" || secrets.length !== 2048)
+        throw new Error("Invalid token");
+    if (typeof chId !== "string" || chId.length < 2)
+        throw new Error("Invalid channel ID");
+    if (typeof fuid !== "string" || fuid.length < 1 || fuid.length > 50)
+        throw new Error("Invalid user ID");
+    const uid = await optGet(secretsDB, secrets);
+    if (uid == null)
+        throw new Error("Invalid credentials");
+    const chInfo = await optGet(chnlInfoDB, chId);
+    if (chInfo == null)
+        throw new Error("Channel does not exist: " + chId);
+    const parts = chInfo.split(";", 4);
+    if (parts[2] !== "1")
+        throw new Error("Invalid channel type");
+    const users = parts[1].split(",");
+    if (users[0] !== uid)
+        throw new Error("Invalid channel access");
+    const index = users.indexOf(fuid, 0);
+    if (index < 0)
+        return; // nothing to do as the user is not in the group
+    users.splice(index, 1);
+    await chnlInfoDB.put(chId, parts[0] + ";" + users.join(",") + ";1;" + parts[3]);
+    {
+        const list = (await optGet(channelsDB, fuid) || null)?.split(",");
+        if (list == null)
+            throw new Error("Internal chat database error");
+        const index = list.indexOf(chId, 0);
+        if (index < 0)
+            throw new Error("Internal chat database error: invalid user state");
+        list.splice(index, 1);
+        await channelsDB.put(fuid, list.join(","));
+    }
+}
 async function handleJoinGroupChat(secrets, code) {
     if (typeof secrets !== "string" || secrets.length !== 2048)
         throw new Error("Invalid token");
@@ -1923,8 +1997,14 @@ async function handleJoinGroupChat(secrets, code) {
         throw new Error("Internal chat database error. Missing channel: " + chId);
     const parts = chInfo.split(";", 3);
     const users = parts[1].split(",");
+    const info = {
+        id: chId,
+        name: parts[0],
+        mode: "1",
+        users: users
+    };
     if (users.indexOf(uid, 0) >= 0)
-        return; // prevent duplicated members
+        return info; // prevent duplicated members
     users.push(uid);
     await chnlInfoDB.put(chId, parts[0] + ";" + users.join(",") + ";1;" + code);
     {
@@ -1936,12 +2016,7 @@ async function handleJoinGroupChat(secrets, code) {
         else
             await channelsDB.put(uid, chId);
     }
-    return {
-        id: chId,
-        name: parts[0],
-        mode: "1",
-        users: users
-    };
+    return info;
 }
 async function handleLeaveGroupChat(secrets, chId) {
     if (typeof secrets !== "string" || secrets.length !== 2048)
@@ -1975,6 +2050,27 @@ async function handleLeaveGroupChat(secrets, chId) {
         list.splice(index, 1);
         await channelsDB.put(uid, list.join(","));
     }
+}
+async function handleChangeGroupName(secrets, chId, name) {
+    if (typeof secrets !== "string" || secrets.length !== 2048)
+        throw new Error("Invalid token");
+    if (typeof chId !== "string" || chId.length < 2)
+        throw new Error("Invalid channel ID");
+    if (typeof name !== "string" || name.length < 2 || name.length > 30 || name.indexOf(";", 0) >= 0)
+        throw new Error("Invalid channel name");
+    const uid = await optGet(secretsDB, secrets);
+    if (uid == null)
+        throw new Error("Invalid credentials");
+    const chInfo = await optGet(chnlInfoDB, chId);
+    if (chInfo == null)
+        throw new Error("Channel does not exist: " + chId);
+    const parts = chInfo.split(";", 4);
+    if (parts[2] !== "1")
+        throw new Error("Invalid channel type");
+    const users = parts[1].split(",");
+    if (users[0] !== uid)
+        throw new Error("Invalid channel access");
+    await chnlInfoDB.put(chId, name + ";" + users.join(",") + ";1;" + parts[3]);
 }
 async function handlePostFileMessage(secrets, chId, files) {
     if (typeof secrets !== "string" || secrets.length !== 2048)
@@ -2482,10 +2578,7 @@ async function handleTunnel(url, mode) {
         throw new Error("Invalid URL");
     if (typeof mode !== "number" || mode < 0)
         throw new Error("Invalid mode");
-    if (mode === 20)
-        return "https://relay.unbioctium.com/?q=" + encodeURIComponent(url);
-    else
-        return webproxy.openSession(url, new webproxysession());
+    return (mode === 20 ? "https://relay.unbioctium.com/?q=" : "https://x.linu.gq:9441/ns?u=") + encodeURIComponent(url);
 }
 async function handleArticles() {
     return articles;
@@ -2635,10 +2728,12 @@ function handleFetch(path, data) {
             return handleVerifyEmail(data[0], data[1]);
         case 18 /* SIOPath.verifyemail2 */:
             return handleVerifyEmail2(data[0], data[1]);
-        case 21 /* SIOPath.resetpassword */:
-            return handleResetPassword(data);
         case 43 /* SIOPath.revokesecrets */:
             return handleRevokeSecrets(data);
+        case 21 /* SIOPath.resetpassword */:
+            return handleResetPassword(data);
+        case 76 /* SIOPath.resetpassword2 */:
+            return handleResetPassword2(data[0], data[1]);
         case 44 /* SIOPath.enabletwofactor */:
             return handleEnableTwoFactor(data[0], data[1], data[2]);
         case 45 /* SIOPath.verifytwofactor */:
@@ -2685,12 +2780,18 @@ function handleFetch(path, data) {
             return handleNewDMChannel(data[0], data[1]);
         case 68 /* SIOPath.newgroupchat */:
             return handleNewGroupChat(data[0], data[1]);
+        case 73 /* SIOPath.getgroupinfo */:
+            return handleGetGroupInfo(data);
         case 72 /* SIOPath.getgroupusers */:
             return handleGetGroupUsers(data[0], data[1], data[2]);
+        case 75 /* SIOPath.kickgroupuser */:
+            return handleKickGroupUser(data[0], data[1], data[2]);
         case 70 /* SIOPath.joingroupchat */:
             return handleJoinGroupChat(data[0], data[1]);
         case 71 /* SIOPath.leavegroupchat */:
             return handleLeaveGroupChat(data[0], data[1]);
+        case 74 /* SIOPath.changegroupname */:
+            return handleChangeGroupName(data[0], data[1], data[2]);
         case 12 /* SIOPath.postFileMessage */:
             return handlePostFileMessage(data[0], data[1], data[2]);
         case 7 /* SIOPath.requestmessages */:
@@ -2738,7 +2839,7 @@ function handleFetch(path, data) {
         case 23 /* SIOPath.editgameinfo */:
             return handleEditInfo(data[0], data[1], data[2], data[3], data[4]);
         default:
-            return Promise.reject("Error: Failed to resolve API request: " + path);
+            return Promise.reject("Error: Invalid operation: " + path);
     }
 }
 async function handleGPTReq(socket, messages) {
@@ -2839,6 +2940,10 @@ async function handleSignal(signal) {
         stderr.write("Stopping services...\n");
         httpServer.closeAllConnections();
         httpServer.closeIdleConnections();
+        for (const proc of subprocesses) {
+            if (!proc.kill(15))
+                console.warn("Failed to stop child process: ", proc.pid);
+        }
         await idDB.close();
         await msgDB.close();
         await emailDB.close();
@@ -2858,8 +2963,12 @@ async function handleSignal(signal) {
         await chatDB.close();
         await model.dispose();
         await llama.dispose();
+        await new Promise((resolve) => setTimeout(resolve, 1000, null));
         fs.rmSync("./local/sessions", { force: true, recursive: true });
-        ytProxy.kill(15);
+        for (const proc of subprocesses) {
+            if (proc.exitCode == null)
+                proc.kill(9);
+        }
         process.exit(0);
     }
 }
@@ -2870,9 +2979,6 @@ let __state__ = 0;
 const { argv: args, stdin, stdout, stderr } = process;
 args.splice(0, 2);
 stdin.setEncoding("utf-8");
-stdout.setEncoding("utf-8");
-stderr.setEncoding("utf-8");
-stdin.setDefaultEncoding("utf-8");
 stdout.setDefaultEncoding("utf-8");
 stderr.setDefaultEncoding("utf-8");
 process.chdir(Path.dirname(import.meta.dirname));
@@ -2934,9 +3040,9 @@ const userRegex = /^[\-a-z0-9]+$/;
 const emailRegex = /(?:[a-z0-9!#$%&'*+/=?^_`{|}~-]+(?:\.[a-z0-9!#$%&'*+/=?^_`{|}~-]+)*|"(?:[\x01-\x08\x0b\x0c\x0e-\x1f\x21\x23-\x5b\x5d-\x7f]|\\[\x01-\x09\x0b\x0c\x0e-\x7f])*")@(?:(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z0-9](?:[a-z0-9-]*[a-z0-9])?|\[(?:(?:(2(5[0-5]|[0-4][0-9])|1[0-9][0-9]|[1-9]?[0-9]))\.){3}(?:(2(5[0-5]|[0-4][0-9])|1[0-9][0-9]|[1-9]?[0-9])|[a-z0-9-]*[a-z0-9]:(?:[\x01-\x08\x0b\x0c\x0e-\x1f\x21-\x5a\x53-\x7f]|\\[\x01-\x09\x0b\x0c\x0e-\x7f])+)\])/;
 const mentionRegex = /\@[\-a-z0-9]+/g;
 const defaultAvatar = fs.readFileSync("./res/user.png");
-const resetTemplate = fs.readFileSync("./res/reset.html", "utf-8");
 const nettleTemplate = fs.readFileSync("./res/nettle.html", "utf-8");
 const paymentTemplate = fs.readFileSync("./res/pay.html", "utf-8");
+const redirectTemplate = fs.readFileSync("./res/redirect.html", "utf-8");
 const resetEmailTemplate = fs.readFileSync("./res/resetemail.html", "utf-8");
 const verifyEmailTemplate = fs.readFileSync("./res/verifyemail.html", "utf-8");
 //////////////////////////////////////////////////
@@ -2945,26 +3051,6 @@ const verifyEmailTemplate = fs.readFileSync("./res/verifyemail.html", "utf-8");
 let usd2gbp = 1;
 let articles = [];
 tick(true); // let it go! don't add await here!
-const ytProxy = subprocess.spawn("java", [
-    "-Xms256m",
-    "-Xmx1024m",
-    "-jar", Path.resolve("./res/YTProxy-0.1.0.jar"),
-    "-host", "127.0.0.1",
-    "-port", "8080",
-    "-proxy", config.ytProxy
-], {
-    cwd: "/",
-    stdio: "pipe",
-    detached: false,
-    killSignal: "SIGKILL",
-    windowsHide: true
-});
-ytProxy.stdout.pipe(stdout, { end: true });
-ytProxy.stderr.pipe(stderr, { end: true });
-ytProxy.on("exit", (code, sig) => {
-    if (code !== 0)
-        console.error("YTProxy server exited with error code: ", code, "Signal: ", sig);
-});
 const transport = nodemailer.createTransport({
     auth: config.emailAuth,
     host: "smtp.resend.com",
@@ -2973,6 +3059,44 @@ const transport = nodemailer.createTransport({
     secure: true,
     requireTLS: true
 });
+const subprocesses = [];
+for (const service of [{
+        cmd: "java",
+        args: [
+            "-Xms256m",
+            "-Xmx1024m",
+            "-jar", Path.resolve("./res/YTProxy-0.1.0.jar"),
+            "-host", "127.0.0.1",
+            "-port", "8080",
+            "-proxy", config.ytProxy
+        ]
+    }, ...config.services]) {
+    const proc = subprocess.spawn(service.cmd, service.args, {
+        cwd: "/",
+        stdio: "pipe",
+        shell: false,
+        detached: false,
+        killSignal: "SIGKILL",
+        windowsHide: true
+    });
+    proc.stdin.end();
+    proc.stdout.pipe(stdout, { end: true });
+    proc.stderr.pipe(stderr, { end: true });
+    proc.on("exit", (code, signal) => {
+        if (code !== 0)
+            console.error("Child process exited with error code: ", code, "Signal: ", signal);
+        const i = subprocesses.indexOf(proc, 0);
+        if (i >= 0)
+            subprocesses.splice(i, 1);
+    });
+    proc.on("disconnect", () => {
+        console.warn("Child process disconnected: ", proc.pid);
+        const i = subprocesses.indexOf(proc, 0);
+        if (i >= 0)
+            subprocesses.splice(i, 1);
+    });
+    subprocesses.push(proc);
+}
 const ugameSessions = Object.create(null);
 const twoFactorTokens = Object.create(null);
 const verifyEmailCodes = [];
@@ -3276,48 +3400,6 @@ client.on("messageUpdate", (omsg, nmsg) => {
     }
 });
 //////////////////////////////////////////////////
-// HTTP Proxy Agents
-//////////////////////////////////////////////////
-const webproxy = new hammerhead.Proxy();
-const webproxyinfo = webproxy.server1Info = webproxy.server2Info = {
-    port: 443,
-    domain: "https://x.linu.gq",
-    protocol: "https:",
-    hostname: "x.linu.gq",
-    cacheRequests: false,
-    crossDomainPort: 443
-};
-webproxy.proxyOptions = {
-    cache: false,
-    port1: 443,
-    port2: 443,
-    hostname: "x.linu.gq",
-    disableHttp2: false,
-    developmentMode: false,
-    nativeAutomation: false
-};
-webproxy._registerServiceRoutes(false);
-class webproxysession extends hammerhead.Session {
-    constructor() {
-        super(["./local/upload/"], { allowMultipleWindows: false });
-    }
-    getIframePayloadScript() {
-        return Promise.resolve("");
-    }
-    getAuthCredentials() {
-        return {};
-    }
-    getPayloadScript() {
-        return Promise.resolve("");
-    }
-    handleFileDownload() {
-    }
-    handleAttachment() {
-    }
-    handlePageError() {
-    }
-}
-//////////////////////////////////////////////////
 // HTTP Server + Socket.io
 //////////////////////////////////////////////////
 const httpServer = https.createServer({
@@ -3353,22 +3435,10 @@ httpServer.on("upgrade", (req, sock, head) => {
         sock.end("Bad Request", "utf-8");
         return;
     }
-    switch (host) {
-        case "x.linu.gq":
-        case "x.linu.gq:443":
-            webproxy._onUpgradeRequest(req, sock, head, webproxyinfo);
-            break;
-        case "service.nettleweb.com":
-        case "api-v3.sharstonbooks.co.uk":
-            if (path.startsWith("/K7e8UQ1JqnTj/"))
-                eio.handleUpgrade(req, sock, head);
-            else
-                sock.end("Forbidden", "utf-8");
-            break;
-        default:
-            sock.end("Invalid Request", "utf-8");
-            break;
-    }
+    if ((host === "service.nettleweb.com" || host === "api-v3.sharstonbooks.co.uk") && path.startsWith("/K7e8UQ1JqnTj/"))
+        eio.handleUpgrade(req, sock, head);
+    else
+        sock.end("Forbidden", "utf-8");
 });
 httpServer.on("error", (err) => {
     console.error("HTTP Server Error: ", err);
@@ -3385,7 +3455,6 @@ const eio = new Engine({
         maxAge: 7200,
         methods: ["GET", "HEAD"]
     },
-    wsEngine: eiows.Server,
     transports: ["polling", "websocket"],
     pingTimeout: 10000,
     pingInterval: 15000,
@@ -3456,6 +3525,7 @@ eio.on("connection", (socket) => {
                         res.set(buf.subarray(1, 9), 1);
                         socket.send(res, { compress: true });
                     }).catch((err) => {
+                        console.error("API Request Error: ", err);
                         const raw = Buffer.from(String(err), "utf-8");
                         const res = Buffer.alloc(raw.byteLength + 9);
                         res[0] = 13;
@@ -3486,3 +3556,7 @@ process.on("uncaughtException", (error, origin) => {
 process.on("unhandledRejection", () => {
     // ignore
 });
+//////////////////////////////////////////////////
+// Finalize Init
+//////////////////////////////////////////////////
+stdout.write("\n\x1b[1;11;44;97mNettleWeb v0.0.1\x1b[0m\n\n", "utf-8");

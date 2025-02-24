@@ -3,15 +3,14 @@
 <html xmlns="http://www.w3.org/1999/xhtml" lang="en">
 	<head>
 		<meta charset="utf-8" />
+		<meta name="robots" content="noindex" />
 		<meta name="referrer" content="no-referrer" />
 		<meta name="viewport" content="width=device-width,initial-scale=1" />
 		<base href="/" target="_blank" />
-		<title>Reset Password</title>
+		<title>Loading...</title>
 	</head>
 	<body>
-		<form action="/resets2" method="get" target="_self" enctype="application/x-www-form-urlencoded">
-			<input type="password" name="p" value="" required="true" minlength="8" maxlength="30" spellcheck="false" placeholder="New password" autocomplete="off" />
-			<button type="submit" name="t" value="$TOKEN">Reset</button>
-		</form>
+		<div>Loading...</div>
+		<script>window.location.replace("$URL");</script>
 	</body>
 </html>
