@@ -4,6 +4,7 @@ import Path from "path"
 import http from "http";
 import https from "https";
 import crypto from "crypto";
+import worker from "worker_threads";
 import process from "process";
 import NettleWeb from "@nettleweb/core";
 import subprocess from "child_process";
@@ -14,128 +15,6 @@ import { LlamaContext, LlamaContextSequence, Token, getLlama } from "node-llama-
 import { ClassicLevel } from "classic-level";
 import { AbstractLevel } from "abstract-level";
 import type { RangeOptions } from "abstract-level/types/interfaces.js";
-
-async function tick(firstTime: boolean) {
-	// DDNS Client
-	try {
-		const myip = (await fetchBuffer("https://ipinfo.io/ip"))?.toString("utf-8");
-		if (myip == null)
-			throw new Error("Failed to get current IP address");
-
-		{
-			const res = await fetch("https://api.cloudflare.com/client/v4/zones/8b7cdd310723cd60f59fe545122f4a9c/dns_records/c3f6761b12bfe5c3507c425801f83200", {
-				body: JSON.stringify({
-					ttl: 300,
-					type: "A",
-					name: "mlx",
-					proxied: true,
-					content: myip,
-					comment: "Updated automatically by Cloudflare DDNS client"
-				}, void 0, "\t"),
-				method: "PUT",
-				signal: AbortSignal.timeout(10000),
-				headers: {
-					"Accept": "application/json",
-					"X-Auth-Key": config.cfAuthKey,
-					"X-Auth-Email": config.cfAuthEm
-				}
-			});
-			if (!res.ok)
-				throw new Error("Failed to fetch Cloudflare API");
-			if (!JSON.parse(await res.text()).success)
-				throw new Error("Remote returned unexpected response");
-		}
-
-		{
-			const res = await fetch("https://api.cloudflare.com/client/v4/zones/57c5f63c270b082eb501284db92505fb/dns_records/fa67c7b96c05fd706d81e82f7509233c", {
-				body: JSON.stringify({
-					ttl: 300,
-					type: "A",
-					name: "x",
-					proxied: false,
-					content: myip,
-					comment: "Updated automatically by Cloudflare DDNS client"
-				}, void 0, "\t"),
-				method: "PUT",
-				signal: AbortSignal.timeout(10000),
-				headers: {
-					"Accept": "application/json",
-					"X-Auth-Key": config.cfAuthKey,
-					"X-Auth-Email": config.cfAuthEm
-				}
-			});
-			if (!res.ok)
-				throw new Error("Failed to fetch Cloudflare API");
-			if (!JSON.parse(await res.text()).success)
-				throw new Error("Remote returned unexpected response");
-		}
-	} catch (err) {
-		console.error("DDNS Client Address Update Error: ", err);
-	}
-
-	{
-		if (firstTime && fs.existsSync("./local/articles.json") && (Date.now() - fs.lstatSync("./local/articles.json", { bigint: false, throwIfNoEntry: true }).mtimeMs) < 86400000) {
-			const results: any[] = JSON.parse(fs.readFileSync("./local/articles.json", "utf-8"));
-
-			const rate = results[0];
-			if (typeof rate === "number") {
-				usd2gbp = rate;
-				results.shift();
-			}
-
-			articles = results;
-		}
-
-		const apiKey = config.newsapiKey;
-		const results: any[] = [];
-
-		const r1 = await fetchJSON("https://newsapi.org/v2/top-headlines?country=us&category=general&pageSize=50&apiKey=" + apiKey);
-		if (r1 != null && r1.status === "ok") {
-			for (const e of r1.articles) {
-				if (e.title !== "[Removed]")
-					results.push(e);
-			}
-		}
-
-		const r2 = await fetchJSON("https://newsapi.org/v2/top-headlines?country=us&category=business&pageSize=50&apiKey=" + apiKey);
-		if (r2 != null && r2.status === "ok") {
-			for (const e of r2.articles) {
-				if (e.title !== "[Removed]")
-					results.push(e);
-			}
-		}
-
-		const r3 = await fetchJSON("https://newsapi.org/v2/top-headlines?country=us&category=entertainment&pageSize=50&apiKey=" + apiKey);
-		if (r3 != null && r3.status === "ok") {
-			for (const e of r3.articles) {
-				if (e.title !== "[Removed]")
-					results.push(e);
-			}
-		}
-
-		if (results.length === 0)
-			throw new Error("Failed to fetch articles");
-
-		try {
-			const r = await fetchJSON("https://open.er-api.com/v6/latest/USD");
-			if (r != null && r.result === "success")
-				results.unshift(usd2gbp = r.rates.GBP);
-		} catch (err) {
-			console.error("Failed to update currency exchange rate: ", err);
-		}
-
-		fs.writeFileSync("./local/articles.json", JSON.stringify(results, void 0, "\t"), {
-			mode: 0o600,
-			flush: true,
-			encoding: "utf-8"
-		});
-
-		results.shift();
-		articles = results;
-	}
-
-	setTimeout(tick, firstTime ? 86400000 - (Date.now() % 86400000) : 86400000, false);
-}
 
 function unsafeIP(ip: any): boolean {
 	if (typeof ip !== "string" || ip.length < 2)
@@ -251,12 +130,8 @@ function handleRequest(req: http.IncomingMessage, res: http.ServerResponse) {
 		return;
 	}
 
-	if (host === "service.nettleweb.com" || host === "api-v3.sharstonbooks.co.uk") {
-		if (!(headers["user-agent"] || "").startsWith("Mozilla/5.0 ") || !rawPath.startsWith("/K7e8UQ1JqnTj/")) {
-			res.writeHead(404, "", { "Content-Type": "text/plain" });
-			res.end("404 Not Found", "utf-8");
-		} else eio.handleRequest(req as any, res);
-
+	if ((host === "service.nettleweb.com" || host === "api-v3.sharstonbooks.co.uk") && rawPath.startsWith("/K7e8UQ1JqnTj/")) {
+		eio.handleRequest(req as any, res);
 		return;
 	}
 
@@ -348,6 +223,15 @@ function handleRequest(req: http.IncomingMessage, res: http.ServerResponse) {
 								.replace("$TITLE", "NettleWeb Videos")
 								.replace("$CONTENT", "<h1>Videos</h1><div>Loading...</div><h2>Popular</h2><div>Loading...</div><h2>Trending</h2><div>Loading...</div><h2>Newly Added</h2><div>Loading...</div>"), "utf-8");
 							break;
+						case "/about":
+							res.writeHead(200, "", { "Content-Type": "text/plain" });
+							res.end(nettleTemplate
+								.replace("$KW", "")
+								.replace("$DESC", "")
+								.replace("$LINK", "https://nettleweb.com/about")
+								.replace("$TITLE", "About NettleWeb")
+								.replace("$CONTENT", "<h1>About NettleWeb</h1><br /><p>NettleWeb is a free, open-source online gaming and social platform, that aims to bring every internet user an unrestricted and private environment. It has now archived more than 3500 HTML5, Flash, DOS and classic games, with the support of all our users. NettleWeb is more than just a website, but a hub of creativity, socialization, and fun.</p><br />"), "utf-8");
+							break;
 						case "/terms":
 							res.writeHead(200, "", { "Content-Type": "text/plain" });
 							res.end(fs.readFileSync("./res/terms.html", "utf-8"), "utf-8");
@@ -355,6 +239,10 @@ function handleRequest(req: http.IncomingMessage, res: http.ServerResponse) {
 						case "/privacy":
 							res.writeHead(200, "", { "Content-Type": "text/plain" });
 							res.end(fs.readFileSync("./res/privacy.html", "utf-8"), "utf-8");
+							break;
+						case "/mirrors":
+							res.writeHead(200, "", { "Content-Type": "text/plain" });
+							res.end(redirectTemplate.replace("$URL", "https://docs.google.com/document/d/1qh4VDIIYyi37f4nYaUqEiYd-CbI7dN6Bsaoy0X4hsQ0/edit"), "utf-8");
 							break;
 						case "/feedback":
 							res.writeHead(200, "", { "Content-Type": "text/plain" });
@@ -499,120 +387,6 @@ function handleRequest(req: http.IncomingMessage, res: http.ServerResponse) {
 							break;
 					}
 				}
-				break;
-			case "/pay.xml":
-				// {
-				// 	const a1 = (url.searchParams.get("a1") || "").trim();
-				// 	const a2 = (url.searchParams.get("a2") || "").trim();
-				// 	const c = (url.searchParams.get("c") || "").trim();
-				// 	const r = (url.searchParams.get("r") || "").trim();
-				// 	const n = (url.searchParams.get("n") || "").trim();
-				// 	const p = (url.searchParams.get("p") || "").trim();
-				// 	const i = url.searchParams.get("i") || "";
-				// 	const u = url.searchParams.get("u") || "";
-
-				// 	if (a1.length < 2 || c.length < 2 || r.length < 2 || n.length !== 2 || p.length < 2 || i.length < 4 || u.length !== 2048) {
-				// 		res.writeHead(400, "", { "Content-Type": "text/plain" });
-				// 		res.end("400 Bad Request", "utf-8");
-				// 		return;
-				// 	}
-
-				// 	(async () => {
-				// 		const uid = await optGet(secretsDB, u);
-				// 		if (uid == null)
-				// 			throw new Error("Invalid credentials");
-
-				// 		const email = (await optUserInfo(uid))?.email;
-				// 		if (email == null)
-				// 			throw new Error("Internal database error");
-
-				// 		const time = Date.now();
-				// 		const list = JSON.parse(fs.readFileSync("./local/store.json", "utf-8"));
-				// 		const orders: Record<string, OrderInfo> = Object.create(null);
-				// 		const address = a1 + ", " + a2 + ", " + c + ", " + r + ", " + n + " (" + p + ")";
-
-				// 		for (const e of i.split(";", 60)) {
-				// 			for (const item of list.pros) {
-				// 				const id = item.date.toString(36);
-				// 				const user = item.user;
-
-				// 				if (e === id && item.stock > 0) {
-				// 					const order = (orders[user] ||= {
-				// 						id: time.toString(36) + crypto.getRandomValues(Uint16Array.of(0))[0].toString(36),
-				// 						pros: [],
-				// 						date: time,
-				// 						state: 0,
-				// 						price: 0,
-				// 						seller: user,
-				// 						address: address,
-				// 						buyerEmail: email,
-				// 						sellerEmail: ""
-				// 					});
-
-				// 					const info = (order as any).sinfo || await optUserInfo(user);
-				// 					if (info == null)
-				// 						throw new Error("Internal database error");
-
-				// 					(order as any).sellerEmail = info.email;
-				// 					(order as any).price += item.price + ((info.paycc || "US") === n ? item.deliv1 : item.deliv2);
-				// 					(order as any).sinfo = info;
-				// 					order.pros.push(id);
-				// 					item.stock--;
-				// 					break;
-				// 				}
-				// 			}
-				// 		}
-
-				// 		let html: string = "<ul>";
-
-				// 		for (const k of Object.keys(orders)) {
-				// 			const order = orders[k];
-				// 			const oid = order.id;
-
-				// 			{
-				// 				const info: UserInfo = (order as any).sinfo;
-
-				// 				// Create page from template
-
-				// 				html += "<li><h3>Order ID: " + oid + "</h3><div>Items: " + order.pros.length + "</div><div>Total: <b>" + (n === "GB" ? ("\xa3" + (order.price * usd2gbp).toFixed(2)) : ("$" + order.price)) + "</b> (including additional delivery fee)</div><h4>Seller Information</h4><div>UID: " + k + "</div><div>Name: " + escapeHTML(info.name || info.id) + "</div><div>Email: " + info.email + "</div><h4>How to pay?</h4><pre>" + escapeHTML(info.paydesc || "This seller has not specified any payment methods. Please contact the seller manually via the email provided above to continue your purchase.") + "</pre></li>";
-				// 			}
-
-				// 			await orderDB.put(oid, JSON.stringify(order, void 0, "\t"));
-
-				// 			{
-				// 				const data = (await optGet(sOrderDB, k) || "");
-				// 				if (data.length > 0) {
-				// 					const list = data.split(";");
-				// 					list.unshift(oid);
-				// 					await sOrderDB.put(k, list.join(";"));
-				// 				} else await sOrderDB.put(k, oid);
-				// 			}
-				// 			{
-				// 				const data = (await optGet(bOrderDB, uid) || "");
-				// 				if (data.length > 0) {
-				// 					const list = data.split(";");
-				// 					list.unshift(oid);
-				// 					await bOrderDB.put(uid, list.join(";"));
-				// 				} else await bOrderDB.put(uid, oid);
-				// 			}
-				// 		}
-
-				// 		fs.writeFileSync("./local/store.json", JSON.stringify(list, void 0, "\t"), {
-				// 			mode: 0o600,
-				// 			flush: true,
-				// 			encoding: "utf-8"
-				// 		});
-
-				// 		res.writeHead(200, "", { "Content-Type": "application/xml" });
-				// 		res.end(paymentTemplate.replace("$LIST", html + "</ul>"), "utf-8");
-				// 	})().catch((err) => {
-				// 		console.error("Order Payment Handler Error: ", err);
-				// 		res.writeHead(500, "", { "Content-Type": "text/plain" });
-				// 		res.end("500 Internal Server Error", "utf-8");
-				// 	});
-				// }
-				res.writeHead(503, "", { "Content-Type": "text/plain" });
-				res.end("503 Service Unavailable", "utf-8");
 				break;
 			case "/user.jpg":
 				{
@@ -3041,7 +2815,7 @@ async function handleTunnel(url: string, mode: number): Promise<any> {
 }
 
 async function handleArticles(): Promise<any> {
-	return articles;
+	return JSON.parse(await fs.promises.readFile("./local/articles.json", "utf-8"));
 }
 
 async function handleGameInfo(id: number): Promise<any> {
@@ -3388,7 +3162,7 @@ async function handleGPTReq(socket: Socket, messages: any[]) {
 
 	try {
 		context = await model.createContext({
-			threads: 4,
+			threads: 32,
 			sequences: 1,
 			batchSize: 256,
 			contextSize: 2048,
@@ -3408,7 +3182,7 @@ async function handleGPTReq(socket: Socket, messages: any[]) {
 			minP: 0,
 			topK: 40,
 			topP: 0.4,
-			temperature: 0.8,
+			temperature: 0.6,
 			evaluationPriority: 5
 		})) {
 			signal.throwIfAborted();
@@ -3465,6 +3239,7 @@ async function handleSignal(signal: string) {
 		await groupCodeDB.close();
 		await notificationDB.close();
 
+		await ptThread.terminate();
 		await client.destroy();
 		await userDB.close();
 		await chatDB.close();
@@ -3574,8 +3349,6 @@ const defaultAvatar = fs.readFileSync("./res/user.png");
 
 const nettleTemplate = fs.readFileSync("./res/nettle.html", "utf-8");
 
-const paymentTemplate = fs.readFileSync("./res/pay.html", "utf-8");
-
 const redirectTemplate = fs.readFileSync("./res/redirect.html", "utf-8");
 
 const resetEmailTemplate = fs.readFileSync("./res/resetemail.html", "utf-8");
@@ -3586,10 +3359,19 @@ const verifyEmailTemplate = fs.readFileSync("./res/verifyemail.html", "utf-8");
 // Misc Init
 //////////////////////////////////////////////////
 
-let usd2gbp: number = 1;
-let articles: any[] = [];
-
-tick(true); // let it go! don't add await here!
+const ptThread = new worker.Worker(Path.join(import.meta.dirname, "worker.js"), {
+	name: "PTWorker",
+	eval: false,
+	stdin: false,
+	stdout: false,
+	stderr: false,
+	resourceLimits: {
+		stackSizeMb: 2,
+		codeRangeSizeMb: 16,
+		maxOldGenerationSizeMb: 512,
+		maxYoungGenerationSizeMb: 16
+	}
+});
 
 const transport = nodemailer.createTransport({
 	auth: config.emailAuth,
@@ -3610,7 +3392,8 @@ for (const service of [{
 		"-jar", Path.resolve("./res/YTProxy-0.1.0.jar"),
 		"-host", "127.0.0.1",
 		"-port", "8080",
-		"-proxy", config.ytProxy
+		"-proxy", config.ytProxy,
+		"-paddr", "http://127.0.0.1:9412"
 	]
 }, ...config.services]) {
 	const proc = subprocess.spawn(service.cmd, service.args, {
@@ -3852,7 +3635,7 @@ const gpuLock = new NettleWeb.AsyncLock();
 const llama = await getLlama({
 	gpu: "cuda",
 	build: "auto",
-	maxThreads: 32,
+	maxThreads: 512,
 	progressLogs: true,
 	usePrebuiltBinaries: false,
 	existingPrebuiltBinaryMustMatchBuildOptions: true
@@ -3863,7 +3646,8 @@ const model = await llama.loadModel({
 	modelPath: config.llamaModelPath,
 	gpuLayers: 32,
 	checkTensors: true,
-	ignoreMemorySafetyChecks: true
+	ignoreMemorySafetyChecks: true,
+	defaultContextFlashAttention: true
 });
 
 //////////////////////////////////////////////////
@@ -4013,13 +3797,8 @@ httpServer.on("request", (req, res) => {
 	}
 });
 httpServer.on("upgrade", (req, sock, head) => {
-	const path = req.url;
+	const path = req.url || "";
 	const host = req.headers.host;
-
-	if (path == null || host == null || path[0] !== "/") {
-		sock.end("Bad Request", "utf-8");
-		return;
-	}
 
 	if ((host === "service.nettleweb.com" || host === "api-v3.sharstonbooks.co.uk") && path.startsWith("/K7e8UQ1JqnTj/"))
 		eio.handleUpgrade(req as any, sock, head);

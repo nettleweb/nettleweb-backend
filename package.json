@@ -25,18 +25,22 @@
 	},
 	"dependencies": {
 		"@nettleweb/core": "^0.0.1",
+		"@types/jsdom": "^21.1.7",
 		"abstract-level": "^2.0.2",
+		"bgutils-js": "^3.2.0",
 		"classic-level": "^2.0.0",
 		"discord.js": "^14.18.0",
-		"eiows": "^8.0.0",
+		"eiows": "^8.1.1",
 		"engine.io": "^6.6.4",
+		"jsdom": "^26.0.0",
 		"node-llama-cpp": "^3.6.0",
-		"nodemailer": "^6.10.0"
+		"nodemailer": "^6.10.0",
+		"youtubei.js": "^13.1.0"
 	},
 	"devDependencies": {
-		"@types/node": "^22.13.5",
+		"@types/node": "^22.13.9",
 		"@types/nodemailer": "^6.4.17",
-		"typescript": "^5.7.3"
+		"typescript": "^5.8.2"
 	},
 	"scripts": {
 		"build": "./scripts/build.sh",
