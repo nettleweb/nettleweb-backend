@@ -118,6 +118,7 @@ declare global {
 
 		// misc operations
 		like = 57,
+		likes = 77,
 		tunnel = 41,
 		articles = 47,
 		gameinfo = 56,

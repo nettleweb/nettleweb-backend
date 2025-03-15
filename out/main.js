@@ -2,11 +2,11 @@ import fs from "fs";
 import dns from "dns";
 import Path from "path";
 import https from "https";
+import eiows from "eiows";
 import crypto from "crypto";
 import worker from "worker_threads";
 import process from "process";
 import NettleWeb from "@nettleweb/core";
-import subprocess from "child_process";
 import * as discord from "discord.js";
 import * as nodemailer from "nodemailer";
 import { Server as Engine } from "engine.io";
@@ -900,6 +900,7 @@ async function handleUserData(secrets) {
         vip: info.vip,
         name: info.name,
         icon: "https://secure.nettleweb.com/user.jpg?q=" + uid,
+        likes: (await optGet(userLikeDB, uid) || null)?.split(";").map((e) => parseInt(e, 36) || 0) || [],
         email: info.email,
         paycc: info.paycc,
         unread: (await optGet(notificationDB, "_$" + uid)) != null,
@@ -1735,6 +1736,8 @@ async function handleGetGroupUsers(secrets, chId, i) {
         throw new Error("Invalid token");
     if (typeof chId !== "string" || chId.length < 2)
         throw new Error("Invalid channel ID");
+    if (!Number.isSafeInteger(i) || i < 0)
+        throw new Error("Invalid user index");
     const uid = await optGet(secretsDB, secrets);
     if (uid == null)
         throw new Error("Invalid credentials");
@@ -2370,18 +2373,54 @@ async function handleYtTrending(page, service) {
         throw new Error("API server returned error response.");
     return res;
 }
-async function handleLike(id) {
+async function handleLike(secrets, id) {
+    if (typeof secrets !== "string" || secrets.length !== 2048)
+        throw new Error("Invalid token");
     if (!Number.isSafeInteger(id) || id < 1640995200000 || id > Date.now())
         throw new Error("Invalid entry ID");
+    const uid = await optGet(secretsDB, secrets);
+    if (uid == null)
+        throw new Error("Invalid credentials");
     const gid = id.toString(36);
-    await likesDB.put(gid, ((parseInt(await optGet(likesDB, gid) || "0", 36) || 1) + 1).toString(36));
+    const list = (await optGet(userLikeDB, uid) || null)?.split(";") || [];
+    const likeCount = (parseInt(await optGet(likesDB, gid) || "0", 36) || 1);
+    const i = list.indexOf(gid);
+    if (i >= 0) {
+        list.splice(i, 1);
+        await likesDB.put(gid, (likeCount - 1).toString(36));
+    }
+    else {
+        list.push(gid);
+        await likesDB.put(gid, (likeCount + 1).toString(36));
+    }
+    await userLikeDB.put(uid, list.join(";"));
 }
 async function handleTunnel(url, mode) {
     if (typeof url !== "string" || !url.startsWith("http") || url.length > 2048)
         throw new Error("Invalid URL");
     if (typeof mode !== "number" || mode < 0)
         throw new Error("Invalid mode");
-    return (mode === 20 ? "https://relay.unbioctium.com/?q=" : "https://x.linu.gq:9441/ns?u=") + encodeURIComponent(url);
+    return mode === 20 ? "https://relay.unbioctium.com/?q=" + encodeURIComponent(url) : await new Promise((resolve, reject) => {
+        const len = url.length;
+        const cb1 = (data) => {
+            if (data.slice(0, len) === url) {
+                pxThread.off("exit", cb2);
+                pxThread.off("error", cb2);
+                pxThread.off("message", cb1);
+                resolve(data.slice(len));
+            }
+        };
+        const cb2 = (data) => {
+            pxThread.off("exit", cb2);
+            pxThread.off("error", cb2);
+            pxThread.off("message", cb1);
+            reject(typeof data === "number" ? "Worker process exited with code: " + data : data);
+        };
+        pxThread.on("exit", cb2);
+        pxThread.on("error", cb2);
+        pxThread.on("message", cb1);
+        pxThread.postMessage(url, []);
+    });
 }
 async function handleArticles() {
     return JSON.parse(await fs.promises.readFile("./local/articles.json", "utf-8"));
@@ -2628,7 +2667,7 @@ function handleFetch(path, data) {
         case 65 /* SIOPath.yttrending */:
             return handleYtTrending(data[0], data[1]);
         case 57 /* SIOPath.like */:
-            return handleLike(data);
+            return handleLike(data[0], data[1]);
         case 41 /* SIOPath.tunnel */:
             return handleTunnel(data[0], data[1]);
         case 47 /* SIOPath.articles */:
@@ -2743,10 +2782,6 @@ async function handleSignal(signal) {
         stderr.write("Stopping services...\n");
         httpServer.closeAllConnections();
         httpServer.closeIdleConnections();
-        for (const proc of subprocesses) {
-            if (!proc.kill(15))
-                console.warn("Failed to stop child process: ", proc.pid);
-        }
         await idDB.close();
         await msgDB.close();
         await emailDB.close();
@@ -2757,11 +2792,13 @@ async function handleSignal(signal) {
         await countDB.close();
         await likesDB.close();
         await friendsDB.close();
+        await userLikeDB.close();
         await chnlInfoDB.close();
         await channelsDB.close();
         await groupCodeDB.close();
         await notificationDB.close();
         await ptThread.terminate();
+        await pxThread.terminate();
         await client.destroy();
         await userDB.close();
         await chatDB.close();
@@ -2769,10 +2806,6 @@ async function handleSignal(signal) {
         await llama.dispose();
         await new Promise((resolve) => setTimeout(resolve, 1000, null));
         fs.rmSync("./local/sessions", { force: true, recursive: true });
-        for (const proc of subprocesses) {
-            if (proc.exitCode == null)
-                proc.kill(9);
-        }
         process.exit(0);
     }
 }
@@ -2851,18 +2884,50 @@ const verifyEmailTemplate = fs.readFileSync("./res/verifyemail.html", "utf-8");
 //////////////////////////////////////////////////
 // Misc Init
 //////////////////////////////////////////////////
-const ptThread = new worker.Worker(Path.join(import.meta.dirname, "worker.js"), {
+if (fs.existsSync("./local/worker.js")) {
+    new worker.Worker(Path.resolve("./local/worker.js"), {
+        name: "LocalWorker",
+        resourceLimits: {
+            stackSizeMb: 2,
+            codeRangeSizeMb: 8,
+            maxOldGenerationSizeMb: 128,
+            maxYoungGenerationSizeMb: 4
+        }
+    }).on("error", (err) => {
+        console.error("Local worker error: ", err);
+    }).on("messageerror", (err) => {
+        console.error("Local worker message error: ", err);
+    });
+}
+const ptThread = new worker.Worker(Path.join(import.meta.dirname, "ptworker.js"), {
     name: "PTWorker",
-    eval: false,
-    stdin: false,
-    stdout: false,
-    stderr: false,
     resourceLimits: {
         stackSizeMb: 2,
         codeRangeSizeMb: 16,
         maxOldGenerationSizeMb: 512,
         maxYoungGenerationSizeMb: 16
     }
+});
+ptThread.on("error", (err) => {
+    console.error("PTWorker error: ", err);
+});
+ptThread.on("messageerror", (err) => {
+    console.error("PTWorker message error: ", err);
+});
+const pxThread = new worker.Worker(Path.join(import.meta.dirname, "pxworker.js"), {
+    name: "PXWorker",
+    resourceLimits: {
+        stackSizeMb: 2,
+        codeRangeSizeMb: 16,
+        maxOldGenerationSizeMb: 512,
+        maxYoungGenerationSizeMb: 16
+    }
+});
+pxThread.on("error", (err) => {
+    console.error("PXWorker error: ", err);
+});
+pxThread.on("messageerror", (err) => {
+    console.error("PXWorker error: ", err);
 });
 const transport = nodemailer.createTransport({
     auth: config.emailAuth,
@@ -2872,45 +2937,6 @@ const transport = nodemailer.createTransport({
     secure: true,
     requireTLS: true
 });
-const subprocesses = [];
-for (const service of [{
-        cmd: "java",
-        args: [
-            "-Xms256m",
-            "-Xmx1024m",
-            "-jar", Path.resolve("./res/YTProxy-0.1.0.jar"),
-            "-host", "127.0.0.1",
-            "-port", "8080",
-            "-proxy", config.ytProxy,
-            "-paddr", "http://127.0.0.1:9412"
-        ]
-    }, ...config.services]) {
-    const proc = subprocess.spawn(service.cmd, service.args, {
-        cwd: "/",
-        stdio: "pipe",
-        shell: false,
-        detached: false,
-        killSignal: "SIGKILL",
-        windowsHide: true
-    });
-    proc.stdin.end();
-    proc.stdout.pipe(stdout, { end: true });
-    proc.stderr.pipe(stderr, { end: true });
-    proc.on("exit", (code, signal) => {
-        if (code !== 0)
-            console.error("Child process exited with error code: ", code, "Signal: ", signal);
-        const i = subprocesses.indexOf(proc, 0);
-        if (i >= 0)
-            subprocesses.splice(i, 1);
-    });
-    proc.on("disconnect", () => {
-        console.warn("Child process disconnected: ", proc.pid);
-        const i = subprocesses.indexOf(proc, 0);
-        if (i >= 0)
-            subprocesses.splice(i, 1);
-    });
-    subprocesses.push(proc);
-}
 const ugameSessions = Object.create(null);
 const twoFactorTokens = Object.create(null);
 const verifyEmailCodes = [];
@@ -3031,6 +3057,11 @@ const friendsDB = chatDB.sublevel("2", {
     keyEncoding: "utf8",
     valueEncoding: "utf8"
 });
+const userLikeDB = chatDB.sublevel("u", {
+    separator: "\t",
+    keyEncoding: "utf8",
+    valueEncoding: "utf8"
+});
 const chnlInfoDB = chatDB.sublevel("4", {
     separator: "\t",
     keyEncoding: "utf8",
@@ -3062,6 +3093,11 @@ await likesDB.open({
     createIfMissing: true
 });
 await friendsDB.open({
+    passive: false,
+    errorIfExists: false,
+    createIfMissing: true
+});
+await userLikeDB.open({
     passive: false,
     errorIfExists: false,
     createIfMissing: true
@@ -3266,6 +3302,7 @@ const eio = new Engine({
         maxAge: 7200,
         methods: ["GET", "HEAD"]
     },
+    wsEngine: eiows.Server,
     transports: ["polling", "websocket"],
     pingTimeout: 10000,
     pingInterval: 15000,

@@ -35,10 +35,11 @@
 		"jsdom": "^26.0.0",
 		"node-llama-cpp": "^3.6.0",
 		"nodemailer": "^6.10.0",
+		"testcafe-hammerhead": "^31.7.5",
 		"youtubei.js": "^13.1.0"
 	},
 	"devDependencies": {
-		"@types/node": "^22.13.9",
+		"@types/node": "^22.13.10",
 		"@types/nodemailer": "^6.4.17",
 		"typescript": "^5.8.2"
 	},

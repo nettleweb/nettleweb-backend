@@ -1,10 +1,42 @@
 import BG from "bgutils-js";
 import http from "http";
+import Path from "path";
 import process from "process";
+import subprocess from "child_process";
 import { JSDOM } from "jsdom";
 import { Session } from "youtubei.js";
+const { argv: args, stdin, stdout, stderr } = process;
+args.splice(0, 2);
+stdin.setEncoding("utf-8");
+stdout.setDefaultEncoding("utf-8");
+stderr.setDefaultEncoding("utf-8");
 let hash;
 const dom = new JSDOM();
+const proxy = subprocess.spawn("java", [
+    "-Xms256m",
+    "-Xmx1024m",
+    "-jar", Path.resolve("./res/YTProxy-0.1.0.jar"),
+    "-host", "127.0.0.1",
+    "-port", "8080",
+    "-paddr", "http://127.0.0.1:9412"
+], {
+    cwd: "/",
+    stdio: "pipe",
+    shell: false,
+    detached: false,
+    killSignal: "SIGKILL",
+    windowsHide: true
+});
+proxy.stdin.end();
+proxy.stdout.pipe(stdout, { end: true });
+proxy.stderr.pipe(stderr, { end: true });
+proxy.on("exit", (code, signal) => {
+    if (code !== 0)
+        console.error("YTProxy process exited with error code: ", code, "Signal: ", signal);
+});
+proxy.on("disconnect", () => {
+    console.warn("YTProxy process disconnected: ", proxy.pid);
+});
 const server = http.createServer({
     noDelay: true,
     keepAlive: true,
@@ -59,18 +91,22 @@ async function generatePoToken() {
         globalName: challenge.globalName
     })).poToken;
 }
-function shutdown() {
+function handleSignal() {
+    proxy.kill(15);
     server.closeAllConnections();
+    server.closeIdleConnections();
     server.close((err) => {
         if (err != null)
             console.error(err);
+        if (proxy.exitCode == null)
+            proxy.kill(9);
         process.exit(0);
     });
 }
-process.on("SIGHUP", shutdown);
-process.on("SIGINT", shutdown);
-process.on("SIGTERM", shutdown);
-process.on("SIGQUIT", shutdown);
+process.on("SIGHUP", handleSignal);
+process.on("SIGINT", handleSignal);
+process.on("SIGTERM", handleSignal);
+process.on("SIGQUIT", handleSignal);
 process.on("unhandledRejection", () => {
     // ignore
 });
