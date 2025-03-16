@@ -165,10 +165,28 @@ function handleRequest(req, res) {
                             res.writeHead(200, "", { "Content-Type": "text/plain" });
                             res.end(nettleTemplate
                                 .replace("$KW", "")
-                                .replace("$DESC", "Shop with us! NettleWeb Store is an online marketplace where buyers and sellers connect. Browse and purchase a wide variety of items from our community of users.")
-                                .replace("$LINK", "https://nettleweb.com/shop")
-                                .replace("$TITLE", "NettleWeb Store")
-                                .replace("$CONTENT", "<h1>Store</h1><div>Loading...</div><h2>Popular</h2><div>Loading...</div><h2>Trending</h2><div>Loading...</div><h2>Newly Added</h2><div>Loading...</div>"), "utf-8");
+                                .replace("$DESC", "")
+                                .replace("$LINK", "https://nettleweb.com/")
+                                .replace("$TITLE", "NettleWeb")
+                                .replace("$CONTENT", ""), "utf-8");
+                            break;
+                        case "/chat":
+                            res.writeHead(200, "", { "Content-Type": "text/plain" });
+                            res.end(nettleTemplate
+                                .replace("$KW", "")
+                                .replace("$DESC", "")
+                                .replace("$LINK", "https://nettleweb.com/")
+                                .replace("$TITLE", "NettleWeb")
+                                .replace("$CONTENT", "<div>Loading...</div>"), "utf-8");
+                            break;
+                        case "/about":
+                            res.writeHead(200, "", { "Content-Type": "text/plain" });
+                            res.end(nettleTemplate
+                                .replace("$KW", "")
+                                .replace("$DESC", "")
+                                .replace("$LINK", "https://nettleweb.com/about")
+                                .replace("$TITLE", "About NettleWeb")
+                                .replace("$CONTENT", "<h1>About NettleWeb</h1><br /><p>NettleWeb is a free, open-source online gaming and social platform, that aims to bring every internet user an unrestricted and private environment. It has now archived more than 3500 HTML5, Flash, DOS and classic games, with the support of all our users. NettleWeb is more than just a website, but a hub of creativity, socialization, and fun.</p><br />"), "utf-8");
                             break;
                         case "/games":
                             {
@@ -196,15 +214,6 @@ function handleRequest(req, res) {
                                 .replace("$LINK", "https://nettleweb.com/videos")
                                 .replace("$TITLE", "NettleWeb Videos")
                                 .replace("$CONTENT", "<h1>Videos</h1><div>Loading...</div><h2>Popular</h2><div>Loading...</div><h2>Trending</h2><div>Loading...</div><h2>Newly Added</h2><div>Loading...</div>"), "utf-8");
-                            break;
-                        case "/about":
-                            res.writeHead(200, "", { "Content-Type": "text/plain" });
-                            res.end(nettleTemplate
-                                .replace("$KW", "")
-                                .replace("$DESC", "")
-                                .replace("$LINK", "https://nettleweb.com/about")
-                                .replace("$TITLE", "About NettleWeb")
-                                .replace("$CONTENT", "<h1>About NettleWeb</h1><br /><p>NettleWeb is a free, open-source online gaming and social platform, that aims to bring every internet user an unrestricted and private environment. It has now archived more than 3500 HTML5, Flash, DOS and classic games, with the support of all our users. NettleWeb is more than just a website, but a hub of creativity, socialization, and fun.</p><br />"), "utf-8");
                             break;
                         case "/terms":
                             res.writeHead(200, "", { "Content-Type": "text/plain" });
