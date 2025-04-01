@@ -7,6 +7,7 @@ import crypto from "crypto";
 import worker from "worker_threads";
 import process from "process";
 import NettleWeb from "@nettleweb/core";
+import subprocess from "child_process";
 import * as discord from "discord.js";
 import * as nodemailer from "nodemailer";
 import { Server as Engine } from "engine.io";
@@ -1811,7 +1812,7 @@ async function handleJoinGroupChat(secrets, code) {
     if (chInfo == null)
         throw new Error("Internal chat database error. Missing channel: " + chId);
     const parts = chInfo.split(";", 3);
-    const users = parts[1].split(",");
+    const users = (parts[1] || null)?.split(",") || [];
     const info = {
         id: chId,
         name: parts[0],
@@ -2789,6 +2790,7 @@ async function handleSignal(signal) {
         __state__ = 1;
         stderr.write("\n\nReceived signal: " + signal + "\n");
         stderr.write("Stopping services...\n");
+        ytproxy.kill(15);
         httpServer.closeAllConnections();
         httpServer.closeIdleConnections();
         await idDB.close();
@@ -2806,7 +2808,6 @@ async function handleSignal(signal) {
         await channelsDB.close();
         await groupCodeDB.close();
         await notificationDB.close();
-        await ptThread.terminate();
         await pxThread.terminate();
         await client.destroy();
         await userDB.close();
@@ -2815,6 +2816,7 @@ async function handleSignal(signal) {
         await llama.dispose();
         await new Promise((resolve) => setTimeout(resolve, 1000, null));
         fs.rmSync("./local/sessions", { force: true, recursive: true });
+        ytproxy.kill(9);
         process.exit(0);
     }
 }
@@ -2822,7 +2824,9 @@ async function handleSignal(signal) {
 // INIT
 ////////////////////////////////////////////////////////////
 let __state__ = 0;
-const { argv: args, stdin, stdout, stderr } = process;
+const { env, argv: args, stdin, stdout, stderr } = process;
+env["LANG"] = "C.UTF-8";
+env["LC_ALL"] = "C.UTF-8";
 args.splice(0, 2);
 stdin.setEncoding("utf-8");
 stdout.setDefaultEncoding("utf-8");
@@ -2908,28 +2912,43 @@ if (fs.existsSync("./local/worker.js")) {
         console.error("Local worker message error: ", err);
     });
 }
-const ptThread = new worker.Worker(Path.join(import.meta.dirname, "ptworker.js"), {
-    name: "PTWorker",
-    resourceLimits: {
-        stackSizeMb: 2,
-        codeRangeSizeMb: 16,
-        maxOldGenerationSizeMb: 512,
-        maxYoungGenerationSizeMb: 16
-    }
+const ytproxy = subprocess.spawn("java", [
+    "-Xms256m",
+    "-Xmx1024m",
+    "-jar", Path.resolve("./res/YTProxy-0.1.0.jar"),
+    "-host", "127.0.0.1",
+    "-port", "8080"
+], {
+    env: {
+        "PATH": Path.dirname(process.execPath) + ":" + (env["PATH"] || "/sbin:/bin"),
+        "HOME": "/tmp/user",
+        "LANG": "C.UTF-8",
+        "LC_ALL": "C.UTF-8"
+    },
+    cwd: Path.resolve("."),
+    stdio: "pipe",
+    shell: false,
+    detached: false,
+    killSignal: "SIGKILL",
+    windowsHide: true
 });
-ptThread.on("error", (err) => {
-    console.error("PTWorker error: ", err);
+ytproxy.stdin.end();
+ytproxy.stdout.pipe(stdout, { end: true });
+ytproxy.stderr.pipe(stderr, { end: true });
+ytproxy.on("exit", (code, signal) => {
+    if (code !== 0)
+        console.error("YTProxy process exited with error code: ", code, "Signal: ", signal);
 });
-ptThread.on("messageerror", (err) => {
-    console.error("PTWorker message error: ", err);
+ytproxy.on("disconnect", () => {
+    console.warn("YTProxy process disconnected: ", ytproxy.pid);
 });
 const pxThread = new worker.Worker(Path.join(import.meta.dirname, "pxworker.js"), {
     name: "PXWorker",
     resourceLimits: {
         stackSizeMb: 2,
         codeRangeSizeMb: 16,
-        maxOldGenerationSizeMb: 512,
-        maxYoungGenerationSizeMb: 16
+        maxOldGenerationSizeMb: 8192,
+        maxYoungGenerationSizeMb: 32
     }
 });
 pxThread.on("error", (err) => {
