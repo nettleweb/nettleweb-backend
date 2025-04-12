@@ -1911,7 +1911,7 @@ async function handlePostFileMessage(secrets, chId, files) {
         });
         if (channel == null)
             throw new Error("Failed to resolve channel: " + chId);
-        if (channel.type !== discord.ChannelType.GuildText || !channel.nsfw)
+        if (channel.type !== discord.ChannelType.GuildText)
             throw new Error("Invalid channel for posting files.");
         const msg = await channel.send({
             files: files,
@@ -2742,9 +2742,12 @@ async function handleGPTReq(socket, messages) {
     let sequence;
     try {
         context = await model.createContext({
-            threads: 32,
+            threads: {
+                min: 4,
+                ideal: 512
+            },
             sequences: 1,
-            batchSize: 256,
+            batchSize: 512,
             contextSize: 2048,
             createSignal: signal
         });
@@ -2763,9 +2766,11 @@ async function handleGPTReq(socket, messages) {
             temperature: 0.6,
             evaluationPriority: 5
         })) {
-            signal.throwIfAborted();
+            if (signal.aborted)
+                break;
+            if (tokens.length % 10 === 0)
+                socket.send(Buffer.from("\x0a" + model.detokenize(tokens, true), "utf-8"), { compress: true });
             tokens.push(token);
-            socket.send(Buffer.from("\x0a" + model.detokenize(tokens, true), "utf-8"), { compress: true });
         }
     }
     catch (err) {
@@ -2790,9 +2795,12 @@ async function handleSignal(signal) {
         __state__ = 1;
         stderr.write("\n\nReceived signal: " + signal + "\n");
         stderr.write("Stopping services...\n");
-        ytproxy.kill(15);
-        httpServer.closeAllConnections();
         httpServer.closeIdleConnections();
+        httpServer.closeAllConnections();
+        if (ytproxy != null) {
+            ytproxy.removeAllListeners("exit");
+            ytproxy.kill(15);
+        }
         await idDB.close();
         await msgDB.close();
         await emailDB.close();
@@ -2808,17 +2816,79 @@ async function handleSignal(signal) {
         await channelsDB.close();
         await groupCodeDB.close();
         await notificationDB.close();
-        await pxThread.terminate();
-        await client.destroy();
         await userDB.close();
         await chatDB.close();
         await model.dispose();
         await llama.dispose();
+        await client.destroy();
+        await pxThread.terminate();
+        if (localWorker != null) {
+            localWorker.removeAllListeners("exit");
+            await localWorker.terminate();
+        }
         await new Promise((resolve) => setTimeout(resolve, 1000, null));
         fs.rmSync("./local/sessions", { force: true, recursive: true });
-        ytproxy.kill(9);
+        ytproxy?.kill(9);
         process.exit(0);
     }
+}
+function startLocalWorker() {
+    const thread = localWorker = new worker.Worker(Path.resolve("./local/worker.js"), {
+        name: "LocalWorker",
+        resourceLimits: {
+            stackSizeMb: 4,
+            codeRangeSizeMb: 8,
+            maxOldGenerationSizeMb: 1024,
+            maxYoungGenerationSizeMb: 8
+        }
+    });
+    thread.on("exit", (code) => {
+        if (code !== 0)
+            console.error("Local worker exited with error code: ", code);
+        if (__state__ === 0)
+            startLocalWorker();
+    });
+    thread.on("error", (err) => {
+        console.error("Local worker error: ", err);
+    });
+    thread.on("messageerror", (err) => {
+        console.error("Local worker message error: ", err);
+    });
+    return thread;
+}
+function startYTProxyServer() {
+    const proc = ytproxy = subprocess.spawn("java", [
+        "-Xms256m",
+        "-Xmx1024m",
+        "-jar", Path.resolve("./res/YTProxy-0.1.0.jar"),
+        "-host", "127.0.0.1",
+        "-port", "8080"
+    ], {
+        env: {
+            "PATH": Path.dirname(process.execPath) + ":" + (env["PATH"] || "/sbin:/bin"),
+            "HOME": "/tmp/user",
+            "LANG": "C.UTF-8",
+            "LC_ALL": "C.UTF-8"
+        },
+        cwd: Path.resolve("."),
+        stdio: "pipe",
+        shell: false,
+        detached: true,
+        windowsHide: true
+    });
+    proc.on("exit", (code, signal) => {
+        if (code !== 0)
+            console.error("YTProxy server process exited with error code: ", code, "Signal: ", signal);
+        if (__state__ === 0)
+            startYTProxyServer();
+    });
+    proc.on("error", (err) => {
+        console.error("YTProxy server error: ", err);
+    });
+    proc.stdout.pipe(stdout, { end: true });
+    proc.stderr.pipe(stderr, { end: true });
+    proc.stdin.end("NettleWeb", "utf-8");
+    return proc;
 }
 ////////////////////////////////////////////////////////////
 // INIT
@@ -2897,58 +2967,18 @@ const verifyEmailTemplate = fs.readFileSync("./res/verifyemail.html", "utf-8");
 //////////////////////////////////////////////////
 // Misc Init
 //////////////////////////////////////////////////
-if (fs.existsSync("./local/worker.js")) {
-    new worker.Worker(Path.resolve("./local/worker.js"), {
-        name: "LocalWorker",
-        resourceLimits: {
-            stackSizeMb: 2,
-            codeRangeSizeMb: 8,
-            maxOldGenerationSizeMb: 128,
-            maxYoungGenerationSizeMb: 4
-        }
-    }).on("error", (err) => {
-        console.error("Local worker error: ", err);
-    }).on("messageerror", (err) => {
-        console.error("Local worker message error: ", err);
-    });
-}
-const ytproxy = subprocess.spawn("java", [
-    "-Xms256m",
-    "-Xmx1024m",
-    "-jar", Path.resolve("./res/YTProxy-0.1.0.jar"),
-    "-host", "127.0.0.1",
-    "-port", "8080"
-], {
-    env: {
-        "PATH": Path.dirname(process.execPath) + ":" + (env["PATH"] || "/sbin:/bin"),
-        "HOME": "/tmp/user",
-        "LANG": "C.UTF-8",
-        "LC_ALL": "C.UTF-8"
-    },
-    cwd: Path.resolve("."),
-    stdio: "pipe",
-    shell: false,
-    detached: false,
-    killSignal: "SIGKILL",
-    windowsHide: true
-});
-ytproxy.stdin.end();
-ytproxy.stdout.pipe(stdout, { end: true });
-ytproxy.stderr.pipe(stderr, { end: true });
-ytproxy.on("exit", (code, signal) => {
-    if (code !== 0)
-        console.error("YTProxy process exited with error code: ", code, "Signal: ", signal);
-});
-ytproxy.on("disconnect", () => {
-    console.warn("YTProxy process disconnected: ", ytproxy.pid);
-});
+let ytproxy;
+let localWorker;
+ytproxy = startYTProxyServer();
+if (fs.existsSync("./local/worker.js"))
+    localWorker = startLocalWorker();
 const pxThread = new worker.Worker(Path.join(import.meta.dirname, "pxworker.js"), {
     name: "PXWorker",
     resourceLimits: {
-        stackSizeMb: 2,
-        codeRangeSizeMb: 16,
-        maxOldGenerationSizeMb: 8192,
-        maxYoungGenerationSizeMb: 32
+        stackSizeMb: 4,
+        codeRangeSizeMb: 8,
+        maxOldGenerationSizeMb: 4096,
+        maxYoungGenerationSizeMb: 16
     }
 });
 pxThread.on("error", (err) => {
@@ -3166,8 +3196,8 @@ const model = await llama.loadModel({
     useMmap: false,
     useMlock: false,
     modelPath: config.llamaModelPath,
-    gpuLayers: 32,
-    checkTensors: true,
+    gpuLayers: 96,
+    checkTensors: false,
     ignoreMemorySafetyChecks: true,
     defaultContextFlashAttention: true
 });
@@ -3200,20 +3230,14 @@ const client = new discord.Client({
     }
 });
 await client.login(config.discordToken);
-await new Promise((resolve) => {
-    client.once("ready", resolve);
-});
 const user = client.user;
 try {
-    await user.edit({
-        banner: "./res/banner.png",
-        avatar: "./res/logo512.png",
-        username: "WhiteSpider\ud83d\udc8e"
-    });
+    await user.setUsername("WhiteSpider\ud83d\udc8e");
 }
 catch (err) {
+    console.warn("Failed to update discord bot username: ", err);
 }
-console.log("Logged in as " + user.tag);
+console.log("Discord Bot: Logged in as " + user.tag);
 client.on("messageCreate", async (msg) => {
     const text = msg.content.trim();
     const msgId = msg.id;
@@ -3292,12 +3316,7 @@ const httpServer = https.createServer({
     requestTimeout: 15000,
     rejectUnauthorized: true,
     joinDuplicateHeaders: true
-}, void 0);
-httpServer.on("secureConnection", (sock) => {
-    if (unsafeIP(sock.remoteAddress))
-        sock.end("Forbidden", "utf-8");
-});
-httpServer.on("request", (req, res) => {
+}, (req, res) => {
     try {
         handleRequest(req, res);
     }
@@ -3306,6 +3325,10 @@ httpServer.on("request", (req, res) => {
         res.writeHead(500, "", { "Content-Type": "text/plain" });
         res.end("500 Internal Server Error", "utf-8");
     }
+});
+httpServer.on("secureConnection", (sock) => {
+    if (unsafeIP(sock.remoteAddress))
+        sock.end("Forbidden", "utf-8");
 });
 httpServer.on("upgrade", (req, sock, head) => {
     const path = req.url || "";
