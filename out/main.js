@@ -1,62 +1,17 @@
 import fs from "fs";
 import dns from "dns";
 import Path from "path";
-import https from "https";
-import eiows from "eiows";
 import crypto from "crypto";
 import worker from "worker_threads";
 import process from "process";
 import NettleWeb from "@nettleweb/core";
 import subprocess from "child_process";
+import uWebSocket from "uWebSockets.js";
 import * as discord from "discord.js";
 import * as nodemailer from "nodemailer";
-import { Server as Engine } from "engine.io";
+import { uServer as Engine } from "engine.io";
 import { getLlama } from "node-llama-cpp";
 import { ClassicLevel } from "classic-level";
-function unsafeIP(ip) {
-    if (typeof ip !== "string" || ip.length < 2)
-        return true;
-    if (ip.indexOf(".", 1) > 1) { // ipv4
-        const parts = ip.split(".", 4).map(BigInt);
-        const num = ((parts[0] & 0xffn) << 24n) +
-            ((parts[1] & 0xffn) << 16n) +
-            ((parts[2] & 0xffn) << 8n) +
-            (parts[3] & 0xffn);
-        for (const [i1, i2] of ipv4asn) {
-            if (num >= i1 && num <= i2) {
-                console.log("Rejected: " + ip + "; " + num);
-                return true;
-            }
-        }
-    }
-    else { // ipv6
-        const parts = ip.split(":", 8);
-        {
-            const i = parts.indexOf("");
-            if (i >= 0) {
-                while (parts.length < 8)
-                    parts.splice(i, 0, "");
-            }
-        }
-        for (let i = 0; i < 8; i++)
-            parts[i] = BigInt(parseInt(parts[i], 16) || 0);
-        const num = ((parts[0] & 0xffffn) << 112n) +
-            ((parts[1] & 0xffffn) << 96n) +
-            ((parts[2] & 0xffffn) << 80n) +
-            ((parts[3] & 0xffffn) << 64n) +
-            ((parts[4] & 0xffffn) << 48n) +
-            ((parts[5] & 0xffffn) << 32n) +
-            ((parts[6] & 0xffffn) << 16n) +
-            (parts[7] & 0xffffn);
-        for (const [i1, i2] of ipv6asn) {
-            if (num >= i1 && num <= i2) {
-                console.log("Rejected: " + ip + "; " + num);
-                return true;
-            }
-        }
-    }
-    return false;
-}
 function optJSON(data) {
     try {
         const obj = JSON.parse(data);
@@ -100,36 +55,19 @@ function generateTOTP(key, time) {
         (hash[offset + 2] & 0xff) << 8 |
         (hash[offset + 3] & 0xff)) % 1e6).toString(10).padStart(6, "0");
 }
-function handleRequest(req, res) {
-    const method = req.method;
-    const headers = req.headers;
-    const rawPath = req.url;
-    const host = headers.host;
-    if (method == null || rawPath == null || host == null || rawPath[0] !== "/") {
-        res.writeHead(400, "", { "Content-Type": "text/plain" });
-        res.end("400 Bad Request", "utf-8");
-        return;
-    }
-    if ((host === "service.nettleweb.com" || host === "api-v3.sharstonbooks.co.uk") && rawPath.startsWith("/K7e8UQ1JqnTj/")) {
-        eio.handleRequest(req, res);
-        return;
-    }
+async function handleRequest(method, host, rawPath, res) {
     switch (method) {
         case "GET":
         case "HEAD":
             break;
         case "OPTIONS":
-            res.writeHead(200, "", {
-                "Allow": "GET, HEAD, OPTIONS"
-            });
-            res.end();
+            res.writeStatus("200").writeHeader("Allow", "GET, HEAD, OPTIONS").end();
             return;
         default:
-            res.writeHead(405, "", {
-                "Allow": "GET, HEAD, OPTIONS",
-                "Content-Type": "text/plain"
-            });
-            res.end("405 Method Not Allowed", "utf-8");
+            res.writeStatus("405")
+                .writeHeader("Allow", "GET, HEAD, OPTIONS")
+                .writeHeader("Content-Type", "text/plain")
+                .end("405 Method Not Allowed", true);
             return;
     }
     if (host === "secure.nettleweb.com") {
@@ -139,211 +77,108 @@ function handleRequest(req, res) {
                 {
                     const path = url.searchParams.get("p") || "";
                     if (path.length < 1) {
-                        res.writeHead(400, "", { "Content-Type": "text/plain" });
-                        res.end("400 Bad Request", "utf-8");
+                        res.writeStatus("400").writeHeader("Content-Type", "text/plain").end("400 Bad Request", true);
                         return;
                     }
-                    switch (path) {
-                        case "/":
-                            res.writeHead(200, "", { "Content-Type": "text/plain" });
-                            res.end(nettleTemplate
-                                .replace("$KW", "nettleweb,free,online,game,games,html,html5,flash,dos,n64,nes,snes,classic,emulator,chat,store,chatgpt")
-                                .replace("$DESC", "Play free online games, watch exclusive videos, and interact with a community that values your privacy. Explore our collection of HTML5, Flash, and classic games, engage in live chat, and enjoy a social experience without the snooping.")
-                                .replace("$LINK", "https://nettleweb.com/")
-                                .replace("$TITLE", "NettleWeb")
-                                .replace("$CONTENT", "<h1>NettleWeb - A one-stop platform for gaming, shopping, and socializing</h1><p>Play over 3000 HTML5, Flash, and classic DOS games online, plus console game emulators and a community-driven game sharing platform. Join the ultimate gaming experience on NettleWeb!</p><p>Our vast collection includes a wide range of genres, from classic arcade titles to modern web-based games. Plus, with our easy-to-use game uploading and sharing features, you can play and share games with the community like never before.</p><p>And that's not all! NettleWeb also offers a range of console game emulators, so you can relive classic gaming experiences on your PC. Join our community today and discover a new world of gaming possibilities!</p><p>NettleWeb's vast library is home to games across all genres—action, adventure, puzzle, sports, and more. With HTML5, Flash, and DOS games, players can dive into everything from retro classics to innovative new titles that run seamlessly on modern browsers. For those who love console games, NettleWeb also includes a selection of emulators, offering a smooth gaming experience that captures the charm of your favorite consoles.</p>"), "utf-8");
-                            break;
-                        case "/apps":
-                            res.writeHead(200, "", { "Content-Type": "text/plain" });
-                            res.end(nettleTemplate
-                                .replace("$KW", "")
-                                .replace("$DESC", "Discover a treasure trove of useful tools and apps, including unblocker, game emulators, PC emulators, and private search engines. Explore the website for a variety of online resources and features.")
-                                .replace("$LINK", "https://nettleweb.com/apps")
-                                .replace("$TITLE", "NettleWeb Apps")
-                                .replace("$CONTENT", "<h1>Apps</h1><h2>Unblocker</h2><p>A tool that enables you to access certain websites within a restricted network environment.</p><h2>YouTube Unblocked</h2><p>A private focused YouTube search client that allows you to view restricted videos as well as removing ads.</p><h2>PC Emulator</h2><p> </p><h2>Game Emulator</h2><p> </p><h2>Debug Console</h2><p> </p>"), "utf-8");
-                            break;
-                        case "/shop":
-                            res.writeHead(200, "", { "Content-Type": "text/plain" });
-                            res.end(nettleTemplate
-                                .replace("$KW", "")
-                                .replace("$DESC", "")
-                                .replace("$LINK", "https://nettleweb.com/")
-                                .replace("$TITLE", "NettleWeb")
-                                .replace("$CONTENT", ""), "utf-8");
-                            break;
-                        case "/chat":
-                            res.writeHead(200, "", { "Content-Type": "text/plain" });
-                            res.end(nettleTemplate
-                                .replace("$KW", "")
-                                .replace("$DESC", "")
-                                .replace("$LINK", "https://nettleweb.com/")
-                                .replace("$TITLE", "NettleWeb")
-                                .replace("$CONTENT", "<div>Loading...</div>"), "utf-8");
-                            break;
-                        case "/about":
-                            res.writeHead(200, "", { "Content-Type": "text/plain" });
-                            res.end(nettleTemplate
-                                .replace("$KW", "")
-                                .replace("$DESC", "")
-                                .replace("$LINK", "https://nettleweb.com/about")
-                                .replace("$TITLE", "About NettleWeb")
-                                .replace("$CONTENT", "<h1>About NettleWeb</h1><br /><p>NettleWeb is a free, open-source online gaming and social platform, that aims to bring every internet user an unrestricted and private environment. It has now archived more than 3500 HTML5, Flash, DOS and classic games, with the support of all our users. NettleWeb is more than just a website, but a hub of creativity, socialization, and fun.</p><br />"), "utf-8");
-                            break;
-                        case "/games":
+                    if (path in pages) {
+                        res.writeStatus("200").writeHeader("Content-Type", "text/plain").end(pages[path]);
+                        return;
+                    }
+                    if (path === "/games") {
+                        let content = `<h1>NettleWeb Games</h1>
+						<h2>Popular</h2><div>Loading...</div>
+						<h2>Trending</h2><div>Loading...</div>
+						<h2>Newly Added</h2><div>Loading...</div>
+						<h2>All Game Index</h2><br />`;
+                        for (const game of gameList)
+                            content += "<div><a href=\"/" + game.date.toString(36) + "\">" + escapeHTML(game.name) + "</a></div>";
+                        res.writeStatus("200").writeHeader("Content-Type", "text/plain").end(nettleTemplate
+                            .replace("$KW", "")
+                            .replace("$DESC", "Play 3500+ HTML5, Flash, and classic DOS games online, plus console game emulators and a community-driven game sharing platform. Join the ultimate gaming experience on NettleWeb!")
+                            .replace("$LINK", "https://nettleweb.com/games")
+                            .replace("$TITLE", "NettleWeb Games")
+                            .replace("$CONTENT", content));
+                        return;
+                    }
+                    if (path === "/discord") {
+                        res.writeStatus("200").writeHeader("Content-Type", "text/plain")
+                            .end(redirectTemplate.replace("$URL", (await optJSON("https://discord.com/api/guilds/998658232207814667/widget.json"))
+                            ?.instant_invite || "https://discord.com/invite/djdH3kVd4v"), true);
+                        return;
+                    }
+                    switch (path.slice(0, 3)) {
+                        case "/u/":
                             {
-                                let content = "<h1>Games</h1><div>Loading...</div>";
-                                content += "<h2>Popular</h2><div>Loading...</div>";
-                                content += "<h2>Trending</h2><div>Loading...</div>";
-                                content += "<h2>Newly Added</h2><div>Loading...</div>";
-                                content += "<h2>All Game Index</h2><br />";
-                                for (const game of gameList)
-                                    content += "<div><a href=\"/" + game.date.toString(36) + "\">" + escapeHTML(game.name) + "</a></div>";
-                                res.writeHead(200, "", { "Content-Type": "text/plain" });
-                                res.end(nettleTemplate
-                                    .replace("$KW", "")
-                                    .replace("$DESC", "Play 3500+ HTML5, Flash, and classic DOS games online, plus console game emulators and a community-driven game sharing platform. Join the ultimate gaming experience on NettleWeb!")
-                                    .replace("$LINK", "https://nettleweb.com/games")
-                                    .replace("$TITLE", "NettleWeb Games")
-                                    .replace("$CONTENT", content), "utf-8");
+                                const uid = path.slice(3);
+                                if (uid.length < 50) {
+                                    const info = await optUserInfo(uid);
+                                    if (info != null) {
+                                        if (!res.aborted)
+                                            res.writeStatus("301").writeHeader("Content-Type", "text/plain").writeHeader("Location", "/@" + info.id).end("301 Moved Permanently");
+                                        return;
+                                    }
+                                }
                             }
                             break;
-                        case "/videos":
-                            res.writeHead(200, "", { "Content-Type": "text/plain" });
-                            res.end(nettleTemplate
-                                .replace("$KW", "")
-                                .replace("$DESC", "Watch and stream videos on NettleWeb, featuring a vast collection of user-uploaded content, including music, movies, and TV shows. Explore and get information about videos from other sites, all in one place!")
-                                .replace("$LINK", "https://nettleweb.com/videos")
-                                .replace("$TITLE", "NettleWeb Videos")
-                                .replace("$CONTENT", "<h1>Videos</h1><div>Loading...</div><h2>Popular</h2><div>Loading...</div><h2>Trending</h2><div>Loading...</div><h2>Newly Added</h2><div>Loading...</div>"), "utf-8");
+                        case "/g/":
+                            {
+                                const id = parseInt(path.slice(3), 36);
+                                if (Number.isSafeInteger(id) && id > 0) {
+                                    for (const game of gameList) {
+                                        if (game.date === id) {
+                                            res.writeStatus("301").writeHeader("Content-Type", "text/plain").writeHeader("Location", "/" + id.toString(36)).end("301 Moved Permanently");
+                                            return;
+                                        }
+                                    }
+                                }
+                            }
                             break;
-                        case "/terms":
-                            res.writeHead(200, "", { "Content-Type": "text/plain" });
-                            res.end(fs.readFileSync("./res/terms.html", "utf-8"), "utf-8");
-                            break;
-                        case "/privacy":
-                            res.writeHead(200, "", { "Content-Type": "text/plain" });
-                            res.end(fs.readFileSync("./res/privacy.html", "utf-8"), "utf-8");
-                            break;
-                        case "/mirrors":
-                            res.writeHead(200, "", { "Content-Type": "text/plain" });
-                            res.end(redirectTemplate.replace("$URL", "https://docs.google.com/document/d/1qh4VDIIYyi37f4nYaUqEiYd-CbI7dN6Bsaoy0X4hsQ0/edit"), "utf-8");
-                            break;
-                        case "/feedback":
-                            res.writeHead(200, "", { "Content-Type": "text/plain" });
-                            res.end(redirectTemplate.replace("$URL", "https://docs.google.com/forms/d/e/1FAIpQLSfm3Fzhp1R4GCidei6l-FEA2yujuXuUBf_Sd50EJ5J7GN02oQ/viewform?embedded=true"), "utf-8");
-                            break;
-                        case "/reportbug":
-                            res.writeHead(200, "", { "Content-Type": "text/plain" });
-                            res.end(redirectTemplate.replace("$URL", "https://github.com/nettleweb/nettleweb/issues/new"), "utf-8");
+                        case "/v/":
+                            // return 404
                             break;
                         default:
-                            switch (path.slice(0, 3)) {
-                                case "/u/":
-                                    {
-                                        const uid = path.slice(3);
-                                        if (uid.length < 50) {
-                                            optUserInfo(uid).then((info) => {
-                                                if (info == null) {
-                                                    res.writeHead(404, "", { "Content-Type": "text/plain" });
-                                                    res.end("404 Not Found", "utf-8");
-                                                }
-                                                else {
-                                                    res.writeHead(301, "", { "Content-Type": "text/plain", "Location": "/@" + info.id });
-                                                    res.end("301 Moved Permanently", "utf-8");
-                                                }
-                                            });
-                                        }
-                                        else {
-                                            res.writeHead(404, "", { "Content-Type": "text/plain" });
-                                            res.end("404 Not Found", "utf-8");
-                                        }
-                                    }
-                                    return;
-                                case "/g/":
-                                    {
-                                        const id = parseInt(path.slice(3), 36);
-                                        if (Number.isSafeInteger(id) && id > 0) {
-                                            for (const game of gameList) {
-                                                if (game.date === id) {
-                                                    res.writeHead(301, "", { "Content-Type": "text/plain", "Location": "/" + id.toString(36) });
-                                                    res.end("301 Moved Permanently", "utf-8");
-                                                    return;
-                                                }
-                                            }
-                                        }
-                                        res.writeHead(404, "", { "Content-Type": "text/plain" });
-                                        res.end("404 Not Found", "utf-8");
-                                    }
-                                    return;
-                                case "/v/":
-                                    res.writeHead(404, "", { "Content-Type": "text/plain" });
-                                    res.end("404 Not Found", "utf-8");
-                                    return;
-                                default:
-                                    break;
-                            }
                             if (path.slice(0, 2) === "/@") {
                                 const user = path.slice(2);
                                 if (user.length <= 50) {
-                                    optGet(idDB, user).then((uid) => {
-                                        if (uid != null) {
-                                            res.writeHead(200, "", { "Content-Type": "text/plain" });
-                                            res.end(nettleTemplate
+                                    const uid = await optGet(idDB, user);
+                                    if (uid != null) {
+                                        if (!res.aborted) {
+                                            res.writeStatus("200").writeHeader("Content-Type", "text/plain").end(nettleTemplate
                                                 .replace("$KW", "")
                                                 .replace("$DESC", "View @" + user + "'s profile at NettleWeb; Join NettleWeb today to play, chat and share within our community!")
                                                 .replace("$LINK", "https://nettleweb.com/@" + user)
                                                 .replace("$TITLE", "NettleWeb")
-                                                .replace("$CONTENT", "<h1> - NettleWeb -  User Profile -- @" + user + "</h1><hr /><br /><div>Loading...</div>"), "utf-8");
+                                                .replace("$CONTENT", "<h1> - NettleWeb -  User Profile -- @" + user + "</h1><hr /><br /><div>Loading...</div>"));
                                         }
-                                        else {
-                                            res.writeHead(404, "", { "Content-Type": "text/plain" });
-                                            res.end("404 Not Found", "utf-8");
-                                        }
-                                    });
-                                }
-                                else {
-                                    res.writeHead(404, "", { "Content-Type": "text/plain" });
-                                    res.end("404 Not Found", "utf-8");
+                                        return;
+                                    }
                                 }
                             }
                             else if (path.slice(0, 6) === "/join/") {
                                 const code = path.slice(6);
                                 if (code.length === 12) {
-                                    optGet(groupCodeDB, code).then((chId) => {
-                                        if (chId != null) {
-                                            res.writeHead(200, "", { "Content-Type": "text/plain" });
-                                            res.end(nettleTemplate
-                                                .replace("$KW", "")
-                                                .replace("$DESC", "Join the private group channel through this invite!")
-                                                .replace("$LINK", "https://nettleweb.com/join/" + code)
-                                                .replace("$TITLE", "NettleWeb")
-                                                .replace("$CONTENT", "<div>Loading...</div>"), "utf-8");
-                                        }
-                                        else {
-                                            res.writeHead(404, "", { "Content-Type": "text/plain" });
-                                            res.end("404 Not Found", "utf-8");
-                                        }
-                                    });
-                                }
-                                else {
-                                    res.writeHead(404, "", { "Content-Type": "text/plain" });
-                                    res.end("404 Not Found", "utf-8");
+                                    const chId = optGet(groupCodeDB, code);
+                                    if (chId != null) {
+                                        res.writeStatus("200").writeHeader("Content-Type", "text/plain").writeHeader("X-Robots-Tag", "noindex").end(nettleTemplate
+                                            .replace("$KW", "")
+                                            .replace("$DESC", "Join the private group channel through this invite!")
+                                            .replace("$LINK", "https://nettleweb.com/join/" + code)
+                                            .replace("$TITLE", "NettleWeb")
+                                            .replace("$CONTENT", "<div>Loading...</div>"));
+                                        return;
+                                    }
                                 }
                             }
                             else if (path.slice(0, 7) === "/reset/") {
                                 const token = path.slice(7);
                                 if (token.length === 256) {
-                                    res.writeHead(200, "", { "Content-Type": "text/plain", "X-Robots-Tag": "noindex" });
-                                    res.end(nettleTemplate
+                                    res.writeStatus("200").writeHeader("Content-Type", "text/plain").writeHeader("X-Robots-Tag", "noindex").end(nettleTemplate
                                         .replace("$KW", "")
                                         .replace("$DESC", "")
                                         .replace("$LINK", "https://nettleweb.com/")
                                         .replace("$TITLE", "NettleWeb")
-                                        .replace("$CONTENT", "<div>Loading...</div>"), "utf-8");
-                                }
-                                else {
-                                    res.writeHead(404, "", { "Content-Type": "text/plain" });
-                                    res.end("404 Not Found", "utf-8");
+                                        .replace("$CONTENT", "<div>Loading...</div>"));
+                                    return;
                                 }
                             }
                             else if (path.indexOf(".", 1) < 0 && path.indexOf("/", 1) < 0 && path.length > 4 && path.length < 20) {
@@ -356,84 +191,63 @@ function handleRequest(req, res) {
                                             let i = Math.floor(Math.random() * (gameList.length - 7));
                                             for (const game of gameList.slice(i, i + 5))
                                                 n += "<div><a href=\"/" + game.date.toString(36) + "\">" + escapeHTML(game.name) + "</a></div>";
-                                            res.writeHead(200, "", { "Content-Type": "text/plain" });
-                                            res.end(nettleTemplate
+                                            res.writeStatus("200").writeHeader("Content-Type", "text/plain").end(nettleTemplate
                                                 .replace("$KW", "")
                                                 .replace("$DESC", "Play " + esn + " online for free at NettleWeb! No plugins/download required. " + escapeHTML(desc.slice(0, 100)) + "...")
                                                 .replace("$LINK", "https://nettleweb.com/" + id.toString(36))
                                                 .replace("$TITLE", esn + " - NettleWeb")
-                                                .replace("$CONTENT", n + "<br /><br /><div>Loading...</div><br />"), "utf-8");
+                                                .replace("$CONTENT", n + "<br /><br /><div>Loading...</div><br />"));
                                             return;
                                         }
                                     }
                                 }
-                                res.writeHead(404, "", { "Content-Type": "text/plain" });
-                                res.end("404 Not Found", "utf-8");
-                            }
-                            else {
-                                res.writeHead(404, "", { "Content-Type": "text/plain" });
-                                res.end("404 Not Found", "utf-8");
                             }
                             break;
                     }
+                    res.writeStatus("404").writeHeader("Content-Type", "text/plain").end("404 Not Found");
                 }
                 break;
             case "/user.jpg":
                 {
                     const id = url.searchParams.get("q") || "";
                     if (id.length < 1 || id.length > 50) {
-                        res.writeHead(400, "", { "Content-Type": "text/plain" });
-                        res.end("400 Bad Request", "utf-8");
+                        res.writeStatus("400").writeHeader("Content-Type", "text/plain").end("400 Bad Request", true);
                         return;
                     }
                     const path = "./local/avatar/" + id + ".jpg";
-                    if (fs.existsSync(path)) {
-                        res.writeHead(200, "", { "Content-Type": "image/jpeg" });
-                        res.end(fs.readFileSync(path), "utf-8");
-                    }
-                    else {
-                        res.writeHead(200, "", { "Content-Type": "image/jpeg" });
-                        res.end(defaultAvatar, "utf-8");
-                    }
+                    if (fs.existsSync(path))
+                        res.writeStatus("200").writeHeader("Content-Type", "image/jpeg").end(fs.readFileSync(path));
+                    else
+                        res.writeStatus("200").writeHeader("Content-Type", "image/jpeg").end(defaultAvatar);
                 }
                 break;
             case "/prev.jpg":
                 {
                     const id = url.searchParams.get("q") || "";
                     if (id.length < 8 || id.length > 20) {
-                        res.writeHead(400, "", { "Content-Type": "text/plain" });
-                        res.end("400 Bad Request", "utf-8");
+                        res.writeStatus("400").writeHeader("Content-Type", "text/plain").end("400 Bad Request", true);
                         return;
                     }
                     const path = "./local/previews/" + id + ".jpg";
-                    if (fs.existsSync(path)) {
-                        res.writeHead(200, "", { "Content-Type": "image/jpeg" });
-                        res.end(fs.readFileSync(path), "utf-8");
-                    }
-                    else {
-                        res.writeHead(404, "", { "Content-Type": "text/plain" });
-                        res.end("404 Not Found", "utf-8");
-                    }
+                    if (fs.existsSync(path))
+                        res.writeStatus("200").writeHeader("Content-Type", "image/jpeg").end(fs.readFileSync(path));
+                    else
+                        res.writeStatus("404").writeHeader("Content-Type", "text/plain").end("404 Not Found");
                 }
                 break;
             case "/robots.txt":
-                res.writeHead(200, "", { "Content-Type": "text/plain" });
-                res.end("User-agent: *\nDisallow: /\n", "utf-8");
+                res.writeStatus("200").writeHeader("Content-Type", "text/plain").end("User-agent: *\nDisallow: /\n");
                 break;
             case "/favicon.ico":
-                res.writeHead(200, "", { "Content-Type": "image/x-icon" });
-                res.end(favicon, "utf-8");
+                res.writeStatus("200").writeHeader("Content-Type", "image/x-icon").end(favicon);
                 break;
             default:
-                res.writeHead(404, "", { "Content-Type": "text/plain" });
-                res.end("404 Not Found", "utf-8");
+                res.writeStatus("404").writeHeader("Content-Type", "text/plain").end("404 Not Found");
                 break;
         }
     }
-    else {
-        res.writeHead(301, "", { "Content-Type": "text/plain", "Location": "https://nettleweb.com/" });
-        res.end("301 Moved Permanently", "utf-8");
-    }
+    else
+        res.writeStatus("301").writeHeader("Content-Type", "text/plain").writeHeader("Location", "https://nettleweb.com/").end("301 Moved Permanently");
 }
 async function genID(ml) {
     const latest = parseInt(await optGet(userDB, "__id_latest") || "0", 36) || 0;
@@ -2795,8 +2609,7 @@ async function handleSignal(signal) {
         __state__ = 1;
         stderr.write("\n\nReceived signal: " + signal + "\n");
         stderr.write("Stopping services...\n");
-        httpServer.closeIdleConnections();
-        httpServer.closeAllConnections();
+        httpServer.close();
         if (ytproxy != null) {
             ytproxy.removeAllListeners("exit");
             ytproxy.kill(15);
@@ -2951,8 +2764,6 @@ for (const arg of args) {
 // Constants
 //////////////////////////////////////////////////
 const config = Object.freeze(Object.setPrototypeOf(JSON.parse(fs.readFileSync("./local/config.json", "utf-8")), null));
-const ipv4asn = Object.freeze(JSON.parse(fs.readFileSync("./local/ipv4asn.txt", "utf-8")));
-const ipv6asn = Object.freeze(JSON.parse(fs.readFileSync("./local/ipv6asn.txt", "utf-8")));
 const favicon = fs.readFileSync("./res/favicon.ico");
 const sockets = new Map();
 const gameList = Object.freeze(JSON.parse(fs.readFileSync("./local/list_static.json", "utf-8")));
@@ -2965,39 +2776,96 @@ const redirectTemplate = fs.readFileSync("./res/redirect.html", "utf-8");
 const resetEmailTemplate = fs.readFileSync("./res/resetemail.html", "utf-8");
 const verifyEmailTemplate = fs.readFileSync("./res/verifyemail.html", "utf-8");
 //////////////////////////////////////////////////
-// Misc Init
+// Cached Pagemap
 //////////////////////////////////////////////////
-let ytproxy;
-let localWorker;
-ytproxy = startYTProxyServer();
-if (fs.existsSync("./local/worker.js"))
-    localWorker = startLocalWorker();
-const pxThread = new worker.Worker(Path.join(import.meta.dirname, "pxworker.js"), {
-    name: "PXWorker",
-    resourceLimits: {
-        stackSizeMb: 4,
-        codeRangeSizeMb: 8,
-        maxOldGenerationSizeMb: 4096,
-        maxYoungGenerationSizeMb: 16
-    }
-});
-pxThread.on("error", (err) => {
-    console.error("PXWorker error: ", err);
-});
-pxThread.on("messageerror", (err) => {
-    console.error("PXWorker error: ", err);
-});
-const transport = nodemailer.createTransport({
-    auth: config.emailAuth,
-    host: "smtp.resend.com",
-    port: 465,
-    name: "",
-    secure: true,
-    requireTLS: true
-});
-const ugameSessions = Object.create(null);
-const twoFactorTokens = Object.create(null);
-const verifyEmailCodes = [];
+const pages = Object.freeze(Object.setPrototypeOf({
+    "/": nettleTemplate
+        .replace("$KW", "nettleweb,games,videos,chat,free,online")
+        .replace("$DESC", "Play free online games, watch exclusive videos, and interact with a community that values your privacy. Explore our collection of HTML5, Flash, and classic games, engage in live chat, and enjoy a social experience without the snooping.")
+        .replace("$LINK", "https://nettleweb.com/")
+        .replace("$TITLE", "NettleWeb")
+        .replace("$CONTENT", `<h1>NettleWeb - Your ultimate internet hub!</h1>
+	<div id="banner"></div>
+	<div id="notice"></div>
+	<form id="search" class="search" action="/search.html" method="get" target="_blank">
+		<input name="q" type="text" required="" minlength="1" maxlength="50" placeholder="Search the internet" autocomplete="off" />
+		<button type="submit" title="Search"></button>
+	</form>
+	<div id="menu">
+		<div id="goto-games">
+			<img src="res/games.svg" width="96" height="96" loading="lazy" decoding="async" draggable="false" alt="Games" />
+			<div>Games</div>
+		</div>
+		<div id="goto-video">
+			<img src="res/video.svg" width="96" height="96" loading="lazy" decoding="async" draggable="false" alt="Video" />
+			<div>Videos</div>
+		</div>
+		<div id="goto-apps">
+			<img src="res/apps.svg" width="96" height="96" loading="lazy" decoding="async" draggable="false" alt="Apps" />
+			<div>Apps</div>
+		</div>
+		<div id="goto-chat">
+			<img src="res/chat.svg" width="96" height="96" loading="lazy" decoding="async" draggable="false" alt="Chat" />
+			<div>Chat</div>
+		</div>
+	</div>
+	<div id="discover">
+		<h3>Weather</h3>
+		<div id="weather">Loading...</div>
+		<hr />
+		<h3>Top Headlines</h3>
+		<div id="headlines" class="list-body">Loading...</div>
+	</div>`),
+    "/apps": nettleTemplate
+        .replace("$KW", "nettleweb,games,videos,chat,free,online")
+        .replace("$DESC", "Discover a treasure trove of useful tools and apps, including unblocker, game emulators, PC emulators, and private search engines. Explore the website for a variety of online resources and features.")
+        .replace("$LINK", "https://nettleweb.com/apps")
+        .replace("$TITLE", "NettleWeb Apps")
+        .replace("$CONTENT", `<h1>NettleWeb Apps</h1>
+	<button id="u" type="button" class="pri-button">Unblоcкеr</button>
+	<button id="e" type="button" class="pri-button">Game Emulator</button>
+	<button id="d" type="button" class="pri-button">Calculator</button>
+	<button id="p" type="button" class="pri-button">PC Emulator</button>
+	<button id="c" type="button" class="pri-button">Debug Console</button>`),
+    "/shop": nettleTemplate
+        .replace("$KW", "")
+        .replace("$DESC", "")
+        .replace("$LINK", "https://nettleweb.com/")
+        .replace("$TITLE", "NettleWeb")
+        .replace("$CONTENT", ""),
+    "/chat": nettleTemplate
+        .replace("$KW", "")
+        .replace("$DESC", "")
+        .replace("$LINK", "https://nettleweb.com/")
+        .replace("$TITLE", "NettleWeb")
+        .replace("$CONTENT", "<div>Loading...</div>"),
+    "/about": nettleTemplate
+        .replace("$KW", "nettleweb,about,games,videos,chat,free,online")
+        .replace("$DESC", "")
+        .replace("$LINK", "https://nettleweb.com/about")
+        .replace("$TITLE", "About NettleWeb")
+        .replace("$CONTENT", `<h1>About NettleWeb</h1>
+	<h3>What is NettleWeb?</h3>
+	<p>NettleWeb is a free, open-source unblocked online community platform that allows users to chat, watch videos and share games. Its goal is to bring every internet user an unrestricted and private environment, because we believe that it is incorrect to steal user data without their proper consent, and everyone deserves the right to do whatever they want. NettleWeb is more than just a website, but a hub of creativity, socialization, and fun.</p>
+	<p><a href="https://discord.gg/djdH3kVd4v" target="_blank" rel="noopener">Discord</a> | <a href="https://nettleweb.com/mirrors" target="_blank" rel="noopener">Mirror Links</a> | <a href="https://nettleweb.com/" target="_blank" rel="noopener">Main Website</a></p>
+	<h3>Our Focus</h3>
+	<p> - <b>Liberty</b> - We aim to bring every internet user freedom, by reducing unnecessary restrictions and making this platform accessible in most places around the world where internet censorship is unavoidable.</p>
+	<p> - <b>Privacy</b> - We aim to provide every user a secure and private way of socializating with others, by minimizing the amount of data collection and making the source code open to the public.</p>
+	<p> - <b>Community</b> - We aim to build a better place for our users to chat and making new friends, because we believe everyone should have a chance to discuss, share and express within an open platform.</p>
+	<h3>Source Code</h3>
+	<p>NettleWeb is, and will always be, free and open-source. You can access the source code on the official <a href="https://github.com/nettleweb/nettleweb" target="_blank" rel="noopener">GitHub repository</a>. If you are a developer and wish to help NettleWeb to become better, please contribute to this project (see instuctions on the <a href="https://github.com/nettleweb/nettleweb?tab=readme-ov-file#contributing" target="_blank" rel="noopener">README file</a> for more details).</p>`),
+    "/videos": nettleTemplate
+        .replace("$KW", "")
+        .replace("$DESC", "Watch and stream videos on NettleWeb, featuring a vast collection of user-uploaded content, including music, movies, and TV shows. Explore and get information about videos from other sites, all in one place!")
+        .replace("$LINK", "https://nettleweb.com/videos")
+        .replace("$TITLE", "NettleWeb Videos")
+        .replace("$CONTENT", "<h1>Videos</h1><div>Loading...</div><h2>Popular</h2><div>Loading...</div><h2>Trending</h2><div>Loading...</div><h2>Newly Added</h2><div>Loading...</div>"),
+    "/terms": fs.readFileSync("./res/terms.html", "utf-8"),
+    "/privacy": fs.readFileSync("./res/privacy.html", "utf-8"),
+    "/mirrors": redirectTemplate.replace("$URL", "https://docs.google.com/document/d/1qh4VDIIYyi37f4nYaUqEiYd-CbI7dN6Bsaoy0X4hsQ0/edit"),
+    "/feedback": redirectTemplate.replace("$URL", "https://docs.google.com/forms/d/e/1FAIpQLSfm3Fzhp1R4GCidei6l-FEA2yujuXuUBf_Sd50EJ5J7GN02oQ/viewform?embedded=true"),
+    "/reportbug": redirectTemplate.replace("$URL", "https://github.com/nettleweb/nettleweb/issues/new")
+}, null));
 //////////////////////////////////////////////////
 // User Database
 //////////////////////////////////////////////////
@@ -3181,6 +3049,40 @@ await notificationDB.open({
     createIfMissing: true
 });
 //////////////////////////////////////////////////
+// Services
+//////////////////////////////////////////////////
+let ytproxy;
+let localWorker;
+ytproxy = startYTProxyServer();
+if (fs.existsSync("./local/worker.js"))
+    localWorker = startLocalWorker();
+const pxThread = new worker.Worker(Path.join(import.meta.dirname, "pxworker.js"), {
+    name: "PXWorker",
+    resourceLimits: {
+        stackSizeMb: 4,
+        codeRangeSizeMb: 8,
+        maxOldGenerationSizeMb: 4096,
+        maxYoungGenerationSizeMb: 16
+    }
+});
+pxThread.on("error", (err) => {
+    console.error("PXWorker error: ", err);
+});
+pxThread.on("messageerror", (err) => {
+    console.error("PXWorker error: ", err);
+});
+const transport = nodemailer.createTransport({
+    auth: config.emailAuth,
+    host: "smtp.resend.com",
+    port: 465,
+    name: "",
+    secure: true,
+    requireTLS: true
+});
+const ugameSessions = Object.create(null);
+const twoFactorTokens = Object.create(null);
+const verifyEmailCodes = [];
+//////////////////////////////////////////////////
 // GPU Worker
 //////////////////////////////////////////////////
 const gpuLock = new NettleWeb.AsyncLock();
@@ -3305,47 +3207,63 @@ client.on("messageUpdate", (omsg, nmsg) => {
 //////////////////////////////////////////////////
 // HTTP Server + Socket.io
 //////////////////////////////////////////////////
-const httpServer = https.createServer({
-    key: fs.readFileSync("./local/ssl/key.txt", "utf-8"),
-    cert: fs.readFileSync("./local/ssl/cert.txt", "utf-8"),
-    noDelay: false,
-    keepAlive: false,
-    minVersion: "TLSv1.3",
-    maxVersion: "TLSv1.3",
-    maxHeaderSize: 32768,
-    requestTimeout: 15000,
-    rejectUnauthorized: true,
-    joinDuplicateHeaders: true
-}, (req, res) => {
+const httpServer = uWebSocket.SSLApp({
+    key_file_name: "./local/ssl/key.txt",
+    cert_file_name: "./local/ssl/cert.txt"
+}).ws("/K7e8UQ1JqnTj/*", {
+    open: (ws) => {
+        const transport = ws.getUserData().transport;
+        transport.socket = ws;
+        transport.writable = true;
+        transport.emit("ready");
+    },
+    close: (ws, code, msg) => {
+        ws.getUserData().transport.onClose(code, msg);
+    },
+    message: (ws, msg, bin) => {
+        ws.getUserData().transport.onData(bin ? msg.slice(0, msg.byteLength) : Buffer.from(msg).toString("utf-8"));
+    },
+    upgrade: (res, req, ctx) => {
+        const host = req.getHeader("host");
+        if (host.length < 3) {
+            res.writeStatus("400").writeHeader("Content-Type", "text/plain").end("400 Bad Request", true);
+            return;
+        }
+        if ((host === "service.nettleweb.com" || host === "api-v3.sharstonbooks.co.uk")) {
+            eio.handleUpgrade(res, req, ctx);
+            return;
+        }
+        res.writeStatus("403").writeHeader("Content-Type", "text/plain").end("403 Forbidden", true);
+    },
+    compression: uWebSocket.SHARED_COMPRESSOR | uWebSocket.SHARED_DECOMPRESSOR,
+    idleTimeout: 60,
+    maxPayloadLength: 15000000,
+    sendPingsAutomatically: true,
+    closeOnBackpressureLimit: true
+}).any("/*", (res, req) => {
     try {
-        handleRequest(req, res);
+        const path = req.getUrl();
+        const host = req.getHeader("host");
+        if (host.length < 3) {
+            res.writeStatus("400").writeHeader("Content-Type", "text/plain").end("400 Bad Request", true);
+            return;
+        }
+        if ((host === "service.nettleweb.com" || host === "api-v3.sharstonbooks.co.uk") && path.startsWith("/K7e8UQ1JqnTj/")) {
+            eio.handleRequest(res, req);
+            return;
+        }
+        res.onAborted(() => {
+            res.aborted = true;
+        });
+        const query = req.getQuery();
+        handleRequest(req.getCaseSensitiveMethod(), host, query ? path + "?" + query : path, res);
     }
     catch (err) {
         console.error("HTTP Request Handler Error: ", err);
-        res.writeHead(500, "", { "Content-Type": "text/plain" });
-        res.end("500 Internal Server Error", "utf-8");
+        res.writeStatus("500").writeHeader("Content-Type", "text/plain").end("500 Internal Server Error", true);
     }
-});
-httpServer.on("secureConnection", (sock) => {
-    if (unsafeIP(sock.remoteAddress))
-        sock.end("Forbidden", "utf-8");
-});
-httpServer.on("upgrade", (req, sock, head) => {
-    const path = req.url || "";
-    const host = req.headers.host;
-    if ((host === "service.nettleweb.com" || host === "api-v3.sharstonbooks.co.uk") && path.startsWith("/K7e8UQ1JqnTj/"))
-        eio.handleUpgrade(req, sock, head);
-    else
-        sock.end("Forbidden", "utf-8");
-});
-httpServer.on("error", (err) => {
-    console.error("HTTP Server Error: ", err);
-});
-httpServer.listen(443, "0.0.0.0", 255, () => {
-    let address = httpServer.address() || "unknown address";
-    if (typeof address !== "string")
-        address = address.address + ":" + address.port;
-    console.log("HTTP server started on " + address);
+}).listen("0.0.0.0", 443, () => {
+    console.log("HTTP server started!");
 });
 const eio = new Engine({
     cors: {
@@ -3353,7 +3271,6 @@ const eio = new Engine({
         maxAge: 7200,
         methods: ["GET", "HEAD"]
     },
-    wsEngine: eiows.Server,
     transports: ["polling", "websocket"],
     pingTimeout: 10000,
     pingInterval: 15000,
