@@ -1,3 +1,9 @@
+declare module "uWebSockets.js" {
+	export interface HttpResponse {
+		aborted: boolean;
+	}
+}
+
 declare global {
 	export const enum UserVip {
 		gold = 3,
@@ -115,6 +121,7 @@ declare global {
 		ytchannel = 67,
 		ytplaylist = 66,
 		yttrending = 65,
+		ytservices = 78,
 
 		// misc operations
 		like = 57,

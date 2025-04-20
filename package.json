@@ -30,7 +30,7 @@
 		"discord.js": "^14.18.0",
 		"engine.io": "^6.6.4",
 		"node-llama-cpp": "^3.7.0",
-		"nodemailer": "^6.10.0",
+		"nodemailer": "^6.10.1",
 		"testcafe-hammerhead": "^31.7.5",
 		"uWebSockets.js": "github:uNetworking/uWebSockets.js#binaries"
 	},

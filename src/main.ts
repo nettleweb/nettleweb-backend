@@ -63,7 +63,7 @@ function generateTOTP(key: string, time: number): string {
 		(hash[offset + 3] & 0xff)) % 1e6).toString(10).padStart(6, "0");
 }
 
-async function handleRequest(method: string, host: string, rawPath: string, res: uWebSocket.HttpResponse) {
+function handleRequest(method: string, host: string, rawPath: string, res: uWebSocket.HttpResponse) {
 	switch (method) {
 		case "GET":
 		case "HEAD":
@@ -82,6 +82,34 @@ async function handleRequest(method: string, host: string, rawPath: string, res:
 	if (host === "secure.nettleweb.com") {
 		const url = new URL(rawPath, "https://nettleweb.com/");
 		switch (url.pathname) {
+			case "/dns":
+				{
+					const name = url.searchParams.get("n") || "";
+					const family = url.searchParams.get("f") || "4";
+
+					if (name.length < 3 || family.length !== 1) {
+						res.writeStatus("400").writeHeader("Content-Type", "text/plain").end("400 Bad Request", true);
+						return;
+					}
+
+					const callback = (err: Error | null, addr: dns.RecordWithTtl[]) => {
+						if (err != null)
+							console.error("Failed to resolve DNS name: " + name + ", Message: ", err);
+						if (!res.aborted) {
+							let data: string = "";
+							for (const e of addr || [])
+								data += e.address + ";" + e.ttl + "\n";
+
+							res.writeStatus("200").writeHeader("Content-Type", "text/plain").end(data);
+						}
+					};
+
+					if (family === "6")
+						dns.resolve6(name, { ttl: true }, callback);
+					else
+						dns.resolve4(name, { ttl: true }, callback);
+				}
+				break;
 			case "/dyn":
 				{
 					const path = url.searchParams.get("p") || "";
@@ -115,9 +143,15 @@ async function handleRequest(method: string, host: string, rawPath: string, res:
 					}
 
 					if (path === "/discord") {
-						res.writeStatus("200").writeHeader("Content-Type", "text/plain")
-							.end(redirectTemplate.replace("$URL", (await optJSON("https://discord.com/api/guilds/998658232207814667/widget.json"))
-								?.instant_invite || "https://discord.com/invite/djdH3kVd4v"), true);
+						fetchJSON("https://discord.com/api/guilds/998658232207814667/widget.json").then((data) => {
+							if (!res.aborted) {
+								if (data != null)
+									data = data.instant_invite;
+
+								res.writeStatus("200").writeHeader("Content-Type", "text/plain")
+									.end(redirectTemplate.replace("$URL", data || "https://discord.com/invite/djdH3kVd4v"), true);
+							}
+						});
 						return;
 					}
 
@@ -126,12 +160,15 @@ async function handleRequest(method: string, host: string, rawPath: string, res:
 							{
 								const uid = path.slice(3);
 								if (uid.length < 50) {
-									const info = await optUserInfo(uid);
-									if (info != null) {
-										if (!res.aborted)
-											res.writeStatus("301").writeHeader("Content-Type", "text/plain").writeHeader("Location", "/@" + info.id).end("301 Moved Permanently");
-										return;
-									}
+									optUserInfo(uid).then((info) => {
+										if (!res.aborted) {
+											if (info != null)
+												res.writeStatus("301").writeHeader("Content-Type", "text/plain").writeHeader("Location", "/@" + info.id).end("301 Moved Permanently");
+											else
+												res.writeStatus("404").writeHeader("Content-Type", "text/plain").end("404 Not Found");
+										}
+									});
+									return;
 								}
 							}
 							break;
@@ -155,18 +192,19 @@ async function handleRequest(method: string, host: string, rawPath: string, res:
 							if (path.slice(0, 2) === "/@") {
 								const user = path.slice(2);
 								if (user.length <= 50) {
-									const uid = await optGet(idDB, user);
-									if (uid != null) {
+									optGet(idDB, user).then((uid) => {
 										if (!res.aborted) {
-											res.writeStatus("200").writeHeader("Content-Type", "text/plain").end(nettleTemplate
-												.replace("$KW", "")
-												.replace("$DESC", "View @" + user + "'s profile at NettleWeb; Join NettleWeb today to play, chat and share within our community!")
-												.replace("$LINK", "https://nettleweb.com/@" + user)
-												.replace("$TITLE", "NettleWeb")
-												.replace("$CONTENT", "<h1> - NettleWeb -  User Profile -- @" + user + "</h1><hr /><br /><div>Loading...</div>"));
+											if (uid != null) {
+												res.writeStatus("200").writeHeader("Content-Type", "text/plain").end(nettleTemplate
+													.replace("$KW", "")
+													.replace("$DESC", "View @" + user + "'s profile at NettleWeb; Join NettleWeb today to play, chat and share within our community!")
+													.replace("$LINK", "https://nettleweb.com/@" + user)
+													.replace("$TITLE", "NettleWeb")
+													.replace("$CONTENT", "<h1> - NettleWeb -  User Profile -- @" + user + "</h1><hr /><br /><div>Loading...</div>"));
+											} else res.writeStatus("404").writeHeader("Content-Type", "text/plain").end("404 Not Found");
 										}
-										return;
-									}
+									});
+									return;
 								}
 							} else if (path.slice(0, 6) === "/join/") {
 								const code = path.slice(6);
@@ -331,7 +369,7 @@ async function fetchJSON(url: string | URL): Promise<any> {
 				"Accept": "application/json"
 			}
 		});
-		return res.ok ? await res.json() : null;
+		return res.ok ? JSON.parse(await res.text()) : null;
 	} catch (err) {
 		console.error(err);
 		return null;
@@ -1173,7 +1211,7 @@ async function handleGetChannels(secrets: string): Promise<any[]> {
 	const list: any[] = (await optGet(channelsDB, uid) || null)?.split(",") || [];
 
 	for (let i = 0; i < list.length; i++) {
-		const chId = list[i];
+		const [chId, unread] = list[i].split(";", 2);
 		const info = await optGet(chnlInfoDB, chId) || "";
 
 		if (info.length < 1)
@@ -1193,7 +1231,8 @@ async function handleGetChannels(secrets: string): Promise<any[]> {
 			name: name,
 			mode: mode,
 			code: code || "",
-			users: ulist
+			users: ulist,
+			unread: unread || false
 		};
 	}
 
@@ -1269,6 +1308,28 @@ async function handleGetMessages(secrets: string, chId: string, bef: string | un
 		throw new Error("Channel does not exist: " + chId);
 	if (info.split(";", 3)[1].split(",").indexOf(uid, 0) < 0)
 		throw new Error("Invalid channel access: " + chId);
+
+	{
+		const list = (await optGet(channelsDB, uid) || null)?.split(",");
+		if (list == null)
+			throw new Error("Internal database error: missing channels");
+
+		const length = list.length;
+		for (let i = 0; i < length; i++) {
+			const channel = list[i];
+
+			let end = channel.indexOf(";", 1);
+			if (end < 1)
+				end = channel.length;
+
+			if (channel.slice(0, end) === chId) {
+				list[i] = chId; // remove unread attribute
+				break;
+			}
+		}
+
+		await channelsDB.put(uid, list.join(","));
+	}
 
 	const list: any[] = [];
 
@@ -1542,6 +1603,26 @@ async function handlePostMessage(secrets: string, chId: string, text: string): P
 			icon: icon,
 			files: []
 		}], void 0, 0), "utf-8");
+
+		for (const uid of users) { // push channel to the first
+			const list = (await optGet(channelsDB, uid) || null)?.split(",")
+			if (list == null)
+				throw new Error("Internal database error: missing channels");
+
+			const length = list.length;
+			for (let i = 0; i < length; i++) {
+				const [id] = list[i].split(";", 2);
+				if (id === chId) {
+					list.splice(i, 1);
+					break;
+				}
+			}
+
+			console.assert(list.length === length - 1);
+
+			list.unshift(chId + ";u");
+			await channelsDB.put(uid, list.join(","));
+		}
 
 		if (parts[2] === "0") { // dm channel
 			const fuid = users[index === 0 ? 1 : 0];
@@ -2146,6 +2227,26 @@ async function handlePostFileMessage(secrets: string, chId: string, files: any[]
 			};
 		}
 
+		for (const uid of users) { // push channel to the first
+			const list = (await optGet(channelsDB, uid) || null)?.split(",")
+			if (list == null)
+				throw new Error("Internal database error: missing channels");
+
+			const length = list.length;
+			for (let i = 0; i < length; i++) {
+				const [id] = list[i].split(";", 2);
+				if (id === chId) {
+					list.splice(i, 1);
+					break;
+				}
+			}
+
+			console.assert(list.length === length - 1);
+
+			list.unshift(chId + ";u");
+			await channelsDB.put(uid, list.join(","));
+		}
+
 		const buf = Buffer.from("\x07" + JSON.stringify([chId, {
 			id: msgId,
 			msg: "",
@@ -2624,6 +2725,14 @@ async function handleYtTrending(page: string, service: string): Promise<any> {
 	return res;
 }
 
+async function handleYtServices(): Promise<any> {
+	const res = await fetchJSON("http://127.0.0.1:8080/services");
+	if (res == null)
+		throw new Error("API server returned error response.");
+
+	return res;
+}
+
 async function handleLike(secrets: string, id: number): Promise<void> {
 	if (typeof secrets !== "string" || secrets.length !== 2048)
 		throw new Error("Invalid token");
@@ -2955,6 +3064,8 @@ function handleFetch(path: SIOPath, data: any): Promise<any> {
 			return handleYtPlaylist(data[0], data[1], data[2]);
 		case SIOPath.yttrending:
 			return handleYtTrending(data[0], data[1]);
+		case SIOPath.ytservices:
+			return handleYtServices();
 		case SIOPath.like:
 			return handleLike(data[0], data[1]);
 		case SIOPath.tunnel:
