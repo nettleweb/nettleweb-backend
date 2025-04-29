@@ -323,11 +323,12 @@ async function optGet(db: { get: (key: string) => Awaitable<string | nul> }, key
 
 async function optUserInfo(uid: string): Promise<UserInfo | null> {
 	try {
-		return JSON.parse(await userDB.get(uid));
+		return JSON.parse(await userDB.get(uid) || "null");
 	} catch (err) {
 		return null;
 	}
 }
+
 async function putUserInfo(uid: string, info: UserInfo) {
 	await userDB.put(uid, JSON.stringify(info, void 0, "\t"));
 }
@@ -1232,7 +1233,7 @@ async function handleGetChannels(secrets: string): Promise<any[]> {
 			mode: mode,
 			code: code || "",
 			users: ulist,
-			unread: unread || false
+			unread: Boolean(unread)
 		};
 	}
 
@@ -1604,8 +1605,8 @@ async function handlePostMessage(secrets: string, chId: string, text: string): P
 			files: []
 		}], void 0, 0), "utf-8");
 
-		for (const uid of users) { // push channel to the first
-			const list = (await optGet(channelsDB, uid) || null)?.split(",")
+		for (const user of users) { // push channel to the first
+			const list = (await optGet(channelsDB, user) || null)?.split(",")
 			if (list == null)
 				throw new Error("Internal database error: missing channels");
 
@@ -1618,10 +1619,8 @@ async function handlePostMessage(secrets: string, chId: string, text: string): P
 				}
 			}
 
-			console.assert(list.length === length - 1);
-
-			list.unshift(chId + ";u");
-			await channelsDB.put(uid, list.join(","));
+			list.unshift(user === uid ? chId : chId + ";u");
+			await channelsDB.put(user, list.join(","));
 		}
 
 		if (parts[2] === "0") { // dm channel
@@ -2227,8 +2226,8 @@ async function handlePostFileMessage(secrets: string, chId: string, files: any[]
 			};
 		}
 
-		for (const uid of users) { // push channel to the first
-			const list = (await optGet(channelsDB, uid) || null)?.split(",")
+		for (const user of users) { // push channel to the first
+			const list = (await optGet(channelsDB, user) || null)?.split(",")
 			if (list == null)
 				throw new Error("Internal database error: missing channels");
 
@@ -2241,10 +2240,8 @@ async function handlePostFileMessage(secrets: string, chId: string, files: any[]
 				}
 			}
 
-			console.assert(list.length === length - 1);
-
-			list.unshift(chId + ";u");
-			await channelsDB.put(uid, list.join(","));
+			list.unshift(user === uid ? chId : chId + ";u");
+			await channelsDB.put(user, list.join(","));
 		}
 
 		const buf = Buffer.from("\x07" + JSON.stringify([chId, {
@@ -3169,10 +3166,10 @@ async function handleGPTReq(socket: Socket, messages: any[]) {
 		})) {
 			if (signal.aborted)
 				break;
-			if (tokens.length % 10 === 0)
-				socket.send(Buffer.from("\x0a" + model.detokenize(tokens, true), "utf-8"), { compress: true });
 
 			tokens.push(token);
+			//if ((tokens.length % 10) === 0)
+			socket.send(Buffer.from("\x0a" + model.detokenize(tokens, true), "utf-8"), { compress: true });
 		}
 	} catch (err) {
 		console.error("GPT Model Evaluation Error: ", err);
@@ -3275,7 +3272,8 @@ function startYTProxyServer(): subprocess.ChildProcess {
 		"-Xmx1024m",
 		"-jar", Path.resolve("./res/YTProxy-0.1.0.jar"),
 		"-host", "127.0.0.1",
-		"-port", "8080"
+		"-port", "8080",
+		"-proxy", "socks5://127.0.0.1:9050"
 	], {
 		env: {
 			"PATH": Path.dirname(process.execPath) + ":" + (env["PATH"] || "/sbin:/bin"),
@@ -3747,9 +3745,9 @@ const verifyEmailCodes: ({
 const gpuLock = new NettleWeb.AsyncLock();
 
 const llama = await getLlama({
-	gpu: "cuda",
+	gpu: false,
 	build: "auto",
-	maxThreads: 512,
+	maxThreads: 8,
 	progressLogs: true,
 	usePrebuiltBinaries: false,
 	existingPrebuiltBinaryMustMatchBuildOptions: true

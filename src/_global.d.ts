@@ -94,6 +94,7 @@ declare global {
 		postmessage = 8,
 		editmessage = 62,
 		newdmchannel = 69,
+		deldmchannel = 79,
 		newgroupchat = 68,
 		getgroupinfo = 73,
 		getgroupusers = 72,
