@@ -55,28 +55,14 @@ function generateTOTP(key, time) {
         (hash[offset + 2] & 0xff) << 8 |
         (hash[offset + 3] & 0xff)) % 1e6).toString(10).padStart(6, "0");
 }
-function handleRequest(method, host, rawPath, res) {
-    switch (method) {
-        case "GET":
-        case "HEAD":
-            break;
-        case "OPTIONS":
-            res.writeStatus("200").writeHeader("Allow", "GET, HEAD, OPTIONS").end();
-            return;
-        default:
-            res.writeStatus("405")
-                .writeHeader("Allow", "GET, HEAD, OPTIONS")
-                .writeHeader("Content-Type", "text/plain")
-                .end("405 Method Not Allowed", true);
-            return;
-    }
+function handleRequest(host, path, query, res) {
     if (host === "secure.nettleweb.com") {
-        const url = new URL(rawPath, "https://nettleweb.com/");
-        switch (url.pathname) {
+        switch (path) {
             case "/dns":
                 {
-                    const name = url.searchParams.get("n") || "";
-                    const family = url.searchParams.get("f") || "4";
+                    const data = new URLSearchParams(query);
+                    const name = data.get("n") || "";
+                    const family = data.get("f") || "4";
                     if (name.length < 3 || family.length !== 1) {
                         res.writeStatus("400").writeHeader("Content-Type", "text/plain").end("400 Bad Request", true);
                         return;
@@ -88,7 +74,9 @@ function handleRequest(method, host, rawPath, res) {
                             let data = "";
                             for (const e of addr || [])
                                 data += e.address + ";" + e.ttl + "\n";
-                            res.writeStatus("200").writeHeader("Content-Type", "text/plain").end(data);
+                            res.cork(() => {
+                                res.writeStatus("200").writeHeader("Content-Type", "text/plain").end(data);
+                            });
                         }
                     };
                     if (family === "6")
@@ -99,7 +87,7 @@ function handleRequest(method, host, rawPath, res) {
                 break;
             case "/dyn":
                 {
-                    const path = url.searchParams.get("p") || "";
+                    const path = new URLSearchParams(query).get("p") || "";
                     if (path.length < 1) {
                         res.writeStatus("400").writeHeader("Content-Type", "text/plain").end("400 Bad Request", true);
                         return;
@@ -124,17 +112,6 @@ function handleRequest(method, host, rawPath, res) {
                             .replace("$CONTENT", content));
                         return;
                     }
-                    if (path === "/discord") {
-                        fetchJSON("https://discord.com/api/guilds/998658232207814667/widget.json").then((data) => {
-                            if (!res.aborted) {
-                                if (data != null)
-                                    data = data.instant_invite;
-                                res.writeStatus("200").writeHeader("Content-Type", "text/plain")
-                                    .end(redirectTemplate.replace("$URL", data || "https://discord.com/invite/djdH3kVd4v"), true);
-                            }
-                        });
-                        return;
-                    }
                     switch (path.slice(0, 3)) {
                         case "/u/":
                             {
@@ -142,10 +119,12 @@ function handleRequest(method, host, rawPath, res) {
                                 if (uid.length < 50) {
                                     optUserInfo(uid).then((info) => {
                                         if (!res.aborted) {
-                                            if (info != null)
-                                                res.writeStatus("301").writeHeader("Content-Type", "text/plain").writeHeader("Location", "/@" + info.id).end("301 Moved Permanently");
-                                            else
-                                                res.writeStatus("404").writeHeader("Content-Type", "text/plain").end("404 Not Found");
+                                            res.cork(() => {
+                                                if (info != null)
+                                                    res.writeStatus("301").writeHeader("Content-Type", "text/plain").writeHeader("Location", "/@" + info.id).end("301 Moved Permanently");
+                                                else
+                                                    res.writeStatus("404").writeHeader("Content-Type", "text/plain").end("404 Not Found");
+                                            });
                                         }
                                     });
                                     return;
@@ -174,16 +153,18 @@ function handleRequest(method, host, rawPath, res) {
                                 if (user.length <= 50) {
                                     optGet(idDB, user).then((uid) => {
                                         if (!res.aborted) {
-                                            if (uid != null) {
-                                                res.writeStatus("200").writeHeader("Content-Type", "text/plain").end(nettleTemplate
-                                                    .replace("$KW", "")
-                                                    .replace("$DESC", "View @" + user + "'s profile at NettleWeb; Join NettleWeb today to play, chat and share within our community!")
-                                                    .replace("$LINK", "https://nettleweb.com/@" + user)
-                                                    .replace("$TITLE", "NettleWeb")
-                                                    .replace("$CONTENT", "<h1> - NettleWeb -  User Profile -- @" + user + "</h1><hr /><br /><div>Loading...</div>"));
-                                            }
-                                            else
-                                                res.writeStatus("404").writeHeader("Content-Type", "text/plain").end("404 Not Found");
+                                            res.cork(() => {
+                                                if (uid != null) {
+                                                    res.writeStatus("200").writeHeader("Content-Type", "text/plain").end(nettleTemplate
+                                                        .replace("$KW", "")
+                                                        .replace("$DESC", "View @" + user + "'s profile at NettleWeb; Join NettleWeb today to play, chat and share within our community!")
+                                                        .replace("$LINK", "https://nettleweb.com/@" + user)
+                                                        .replace("$TITLE", "NettleWeb")
+                                                        .replace("$CONTENT", "<h1> - NettleWeb -  User Profile -- @" + user + "</h1><hr /><br /><div>Loading...</div>"));
+                                                }
+                                                else
+                                                    res.writeStatus("404").writeHeader("Content-Type", "text/plain").end("404 Not Found");
+                                            });
                                         }
                                     });
                                     return;
@@ -244,7 +225,7 @@ function handleRequest(method, host, rawPath, res) {
                 break;
             case "/user.jpg":
                 {
-                    const id = url.searchParams.get("q") || "";
+                    const id = new URLSearchParams(query).get("q") || "";
                     if (id.length < 1 || id.length > 50) {
                         res.writeStatus("400").writeHeader("Content-Type", "text/plain").end("400 Bad Request", true);
                         return;
@@ -258,7 +239,7 @@ function handleRequest(method, host, rawPath, res) {
                 break;
             case "/prev.jpg":
                 {
-                    const id = url.searchParams.get("q") || "";
+                    const id = new URLSearchParams(query).get("q") || "";
                     if (id.length < 8 || id.length > 20) {
                         res.writeStatus("400").writeHeader("Content-Type", "text/plain").end("400 Bad Request", true);
                         return;
@@ -2338,6 +2319,9 @@ async function handleTunnel(url, mode) {
 async function handleArticles() {
     return JSON.parse(await fs.promises.readFile("./local/articles.json", "utf-8"));
 }
+async function handleGameList() {
+    return gameList;
+}
 async function handleGameInfo(id) {
     if (!Number.isSafeInteger(id) || id < 1640995200000 || id > Date.now())
         throw new Error("Invalid game ID");
@@ -2471,134 +2455,70 @@ async function handleUploadGame2(secrets, sid, buf, end) {
         });
     }
 }
-function handleFetch(path, data) {
-    switch (path) {
-        case 0 /* SIOPath.login */:
-            return handleLogin(data);
-        case 10 /* SIOPath.login2 */:
-            return handleLogin2(data[0], data[1]);
-        case 11 /* SIOPath.register */:
-            return handleRegister(data[0], data[1], data[2]);
-        case 17 /* SIOPath.verifyemail */:
-            return handleVerifyEmail(data[0], data[1]);
-        case 18 /* SIOPath.verifyemail2 */:
-            return handleVerifyEmail2(data[0], data[1]);
-        case 43 /* SIOPath.revokesecrets */:
-            return handleRevokeSecrets(data);
-        case 21 /* SIOPath.resetpassword */:
-            return handleResetPassword(data);
-        case 76 /* SIOPath.resetpassword2 */:
-            return handleResetPassword2(data[0], data[1]);
-        case 44 /* SIOPath.enabletwofactor */:
-            return handleEnableTwoFactor(data[0], data[1], data[2]);
-        case 45 /* SIOPath.verifytwofactor */:
-            return handleVerifyTwoFactor(data[0], data[1]);
-        case 46 /* SIOPath.disabletwofactor */:
-            return handleDisableTwoFactor(data[0], data[1]);
-        case 1 /* SIOPath.userinfo */:
-            return handleUserInfo(data);
-        case 2 /* SIOPath.userdata */:
-            return handleUserData(data);
-        case 3 /* SIOPath.changeid */:
-            return handleChangeId(data[0], data[1]);
-        case 55 /* SIOPath.changebio */:
-            return handleChangeBio(data[0], data[1]);
-        case 20 /* SIOPath.changename */:
-            return handleChangeName(data[0], data[1]);
-        case 19 /* SIOPath.changeemail */:
-            return handleChangeEmail(data[0], data[1]);
-        case 4 /* SIOPath.changeavatar */:
-            return handleChangeAvatar(data[0], data[1]);
-        case 9 /* SIOPath.changePassword */:
-            return handleChangePassword(data[0], data[1], data[2]);
-        case 24 /* SIOPath.addfriend */:
-            return handleAddFriend(data[0], data[1]);
-        case 25 /* SIOPath.delfriend */:
-            return handleDelFriend(data[0], data[1]);
-        case 26 /* SIOPath.getfriends */:
-            return handleGetFriends(data[0], data[1]);
-        case 27 /* SIOPath.getchannels */:
-            return handleGetChannels(data);
-        case 58 /* SIOPath.getcomments */:
-            return handleGetComments(data[0], data[1], data[2]);
-        case 28 /* SIOPath.getmessages */:
-            return handleGetMessages(data[0], data[1], data[2], data[3]);
-        case 59 /* SIOPath.postcomment */:
-            return handlePostComment(data[0], data[1], data[2]);
-        case 8 /* SIOPath.postmessage */:
-            return handlePostMessage(data[0], data[1], data[2]);
-        case 61 /* SIOPath.editcomment */:
-            return handleEditComment(data[0], data[1], data[2], data[3]);
-        case 62 /* SIOPath.editmessage */:
-            return handleEditMessage(data[0], data[1], data[2], data[3]);
-        case 69 /* SIOPath.newdmchannel */:
-            return handleNewDMChannel(data[0], data[1]);
-        case 68 /* SIOPath.newgroupchat */:
-            return handleNewGroupChat(data[0], data[1]);
-        case 73 /* SIOPath.getgroupinfo */:
-            return handleGetGroupInfo(data);
-        case 72 /* SIOPath.getgroupusers */:
-            return handleGetGroupUsers(data[0], data[1], data[2]);
-        case 75 /* SIOPath.kickgroupuser */:
-            return handleKickGroupUser(data[0], data[1], data[2]);
-        case 70 /* SIOPath.joingroupchat */:
-            return handleJoinGroupChat(data[0], data[1]);
-        case 71 /* SIOPath.leavegroupchat */:
-            return handleLeaveGroupChat(data[0], data[1]);
-        case 74 /* SIOPath.changegroupname */:
-            return handleChangeGroupName(data[0], data[1], data[2]);
-        case 12 /* SIOPath.postFileMessage */:
-            return handlePostFileMessage(data[0], data[1], data[2]);
-        case 7 /* SIOPath.requestmessages */:
-            return handleRequestMessages(data[0], data[1], data[2]);
-        case 22 /* SIOPath.requestchannels */:
-            return handleRequestChannels();
-        case 60 /* SIOPath.getnotifications */:
-            return handleGetNotifications(data);
-        case 48 /* SIOPath.store */:
-            return handleStore();
-        case 49 /* SIOPath.addproduct */:
-            return handleAddProduct(data[0], data[1], data[2], data[3], data[4], data[5], data[6], data[7], data[8], data[9]);
-        case 50 /* SIOPath.getBOrders */:
-            return handleGetBOrders(data);
-        case 51 /* SIOPath.getSOrders */:
-            return handleGetSOrders(data);
-        case 52 /* SIOPath.cancelorder */:
-            return handleCancelOrder(data[0], data[1], data[2]);
-        case 53 /* SIOPath.confirmorder */:
-            return handleConfirmOrder(data[0], data[1]);
-        case 54 /* SIOPath.updatepayment */:
-            return handleUpdatePayment(data[0], data[1], data[2]);
-        case 40 /* SIOPath.ytsearch */:
-            return handleYtSearch(data[0], data[1], data[2], data[3], data[4]);
-        case 63 /* SIOPath.ytstream */:
-            return handleYtStream(data[0], data[1]);
-        case 67 /* SIOPath.ytchannel */:
-            return handleYtChannel(data[0], data[1]);
-        case 66 /* SIOPath.ytplaylist */:
-            return handleYtPlaylist(data[0], data[1], data[2]);
-        case 65 /* SIOPath.yttrending */:
-            return handleYtTrending(data[0], data[1]);
-        case 78 /* SIOPath.ytservices */:
-            return handleYtServices();
-        case 57 /* SIOPath.like */:
-            return handleLike(data[0], data[1]);
-        case 41 /* SIOPath.tunnel */:
-            return handleTunnel(data[0], data[1]);
-        case 47 /* SIOPath.articles */:
-            return handleArticles();
-        case 56 /* SIOPath.gameinfo */:
-            return handleGameInfo(data);
-        case 13 /* SIOPath.uploadgame */:
-            return handleUploadGame(data[0], data[1], data[2], data[3], data[4]);
-        case 64 /* SIOPath.uploadgame2 */:
-            return handleUploadGame2(data[0], data[1], data[2], data[3]);
-        case 23 /* SIOPath.editgameinfo */:
-            return handleEditInfo(data[0], data[1], data[2], data[3], data[4]);
-        default:
-            return Promise.reject("Error: Invalid operation: " + path);
-    }
-}
+const sioPaths = {
+    [0 /* SIOPath.login */]: handleLogin,
+    [10 /* SIOPath.login2 */]: handleLogin2,
+    [11 /* SIOPath.register */]: handleRegister,
+    [17 /* SIOPath.verifyemail */]: handleVerifyEmail,
+    [18 /* SIOPath.verifyemail2 */]: handleVerifyEmail2,
+    [43 /* SIOPath.revokesecrets */]: handleRevokeSecrets,
+    [21 /* SIOPath.resetpassword */]: handleResetPassword,
+    [76 /* SIOPath.resetpassword2 */]: handleResetPassword2,
+    [44 /* SIOPath.enabletwofactor */]: handleEnableTwoFactor,
+    [45 /* SIOPath.verifytwofactor */]: handleVerifyTwoFactor,
+    [46 /* SIOPath.disabletwofactor */]: handleDisableTwoFactor,
+    [1 /* SIOPath.userinfo */]: handleUserInfo,
+    [2 /* SIOPath.userdata */]: handleUserData,
+    [3 /* SIOPath.changeid */]: handleChangeId,
+    [55 /* SIOPath.changebio */]: handleChangeBio,
+    [20 /* SIOPath.changename */]: handleChangeName,
+    [19 /* SIOPath.changeemail */]: handleChangeEmail,
+    [4 /* SIOPath.changeavatar */]: handleChangeAvatar,
+    [9 /* SIOPath.changePassword */]: handleChangePassword,
+    [24 /* SIOPath.addfriend */]: handleAddFriend,
+    [25 /* SIOPath.delfriend */]: handleDelFriend,
+    [26 /* SIOPath.getfriends */]: handleGetFriends,
+    [27 /* SIOPath.getchannels */]: handleGetChannels,
+    [58 /* SIOPath.getcomments */]: handleGetComments,
+    [28 /* SIOPath.getmessages */]: handleGetMessages,
+    [59 /* SIOPath.postcomment */]: handlePostComment,
+    [8 /* SIOPath.postmessage */]: handlePostMessage,
+    [61 /* SIOPath.editcomment */]: handleEditComment,
+    [62 /* SIOPath.editmessage */]: handleEditMessage,
+    [69 /* SIOPath.newdmchannel */]: handleNewDMChannel,
+    [68 /* SIOPath.newgroupchat */]: handleNewGroupChat,
+    [73 /* SIOPath.getgroupinfo */]: handleGetGroupInfo,
+    [72 /* SIOPath.getgroupusers */]: handleGetGroupUsers,
+    [75 /* SIOPath.kickgroupuser */]: handleKickGroupUser,
+    [70 /* SIOPath.joingroupchat */]: handleJoinGroupChat,
+    [71 /* SIOPath.leavegroupchat */]: handleLeaveGroupChat,
+    [74 /* SIOPath.changegroupname */]: handleChangeGroupName,
+    [12 /* SIOPath.postFileMessage */]: handlePostFileMessage,
+    [7 /* SIOPath.requestmessages */]: handleRequestMessages,
+    [22 /* SIOPath.requestchannels */]: handleRequestChannels,
+    [60 /* SIOPath.getnotifications */]: handleGetNotifications,
+    [48 /* SIOPath.store */]: handleStore,
+    [49 /* SIOPath.addproduct */]: handleAddProduct,
+    [50 /* SIOPath.getBOrders */]: handleGetBOrders,
+    [51 /* SIOPath.getSOrders */]: handleGetSOrders,
+    [52 /* SIOPath.cancelorder */]: handleCancelOrder,
+    [53 /* SIOPath.confirmorder */]: handleConfirmOrder,
+    [54 /* SIOPath.updatepayment */]: handleUpdatePayment,
+    [40 /* SIOPath.ytsearch */]: handleYtSearch,
+    [63 /* SIOPath.ytstream */]: handleYtStream,
+    [67 /* SIOPath.ytchannel */]: handleYtChannel,
+    [66 /* SIOPath.ytplaylist */]: handleYtPlaylist,
+    [65 /* SIOPath.yttrending */]: handleYtTrending,
+    [78 /* SIOPath.ytservices */]: handleYtServices,
+    [57 /* SIOPath.like */]: handleLike,
+    [41 /* SIOPath.tunnel */]: handleTunnel,
+    [47 /* SIOPath.articles */]: handleArticles,
+    [80 /* SIOPath.gamelist */]: handleGameList,
+    [56 /* SIOPath.gameinfo */]: handleGameInfo,
+    [13 /* SIOPath.uploadgame */]: handleUploadGame,
+    [64 /* SIOPath.uploadgame2 */]: handleUploadGame2,
+    [23 /* SIOPath.editgameinfo */]: handleEditInfo
+};
 async function handleGPTReq(socket, messages) {
     const { llamaModelB1: b1, llamaModelB2: b2, llamaModelEOS: eos } = config;
     let prompt = "";
@@ -2653,8 +2573,13 @@ async function handleGPTReq(socket, messages) {
             },
             sequences: 1,
             batchSize: 512,
-            contextSize: 2048,
-            createSignal: signal
+            contextSize: "auto",
+            createSignal: signal,
+            flashAttention: true,
+            failedCreationRemedy: {
+                retries: 10,
+                autoContextSizeShrink: 0.14
+            }
         });
         sequence = context.getSequence({
             contextShift: {
@@ -2663,7 +2588,7 @@ async function handleGPTReq(socket, messages) {
             }
         });
         const tokens = [];
-        for await (const token of sequence.evaluate(model.tokenize(prompt, true), {
+        for await (const token of sequence.evaluate(model.tokenize(prompt, true, "trimLeadingSpace"), {
             seed: 0,
             minP: 0,
             topK: 40,
@@ -2767,7 +2692,7 @@ function startYTProxyServer() {
         "-jar", Path.resolve("./res/YTProxy-0.1.0.jar"),
         "-host", "127.0.0.1",
         "-port", "8080",
-        "-proxy", "socks5://127.0.0.1:9050"
+        //"-proxy", "socks5://127.0.0.1:9050"
     ], {
         env: {
             "PATH": Path.dirname(process.execPath) + ":" + (env["PATH"] || "/sbin:/bin"),
@@ -2858,7 +2783,6 @@ for (const arg of args) {
 const config = Object.freeze(Object.setPrototypeOf(JSON.parse(fs.readFileSync("./local/config.json", "utf-8")), null));
 const favicon = fs.readFileSync("./res/favicon.ico");
 const sockets = new Map();
-const gameList = Object.freeze(JSON.parse(fs.readFileSync("./local/list_static.json", "utf-8")));
 const userRegex = /^[\-a-z0-9]+$/;
 const emailRegex = /(?:[a-z0-9!#$%&'*+/=?^_`{|}~-]+(?:\.[a-z0-9!#$%&'*+/=?^_`{|}~-]+)*|"(?:[\x01-\x08\x0b\x0c\x0e-\x1f\x21\x23-\x5b\x5d-\x7f]|\\[\x01-\x09\x0b\x0c\x0e-\x7f])*")@(?:(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z0-9](?:[a-z0-9-]*[a-z0-9])?|\[(?:(?:(2(5[0-5]|[0-4][0-9])|1[0-9][0-9]|[1-9]?[0-9]))\.){3}(?:(2(5[0-5]|[0-4][0-9])|1[0-9][0-9]|[1-9]?[0-9])|[a-z0-9-]*[a-z0-9]:(?:[\x01-\x08\x0b\x0c\x0e-\x1f\x21-\x5a\x53-\x7f]|\\[\x01-\x09\x0b\x0c\x0e-\x7f])+)\])/;
 const mentionRegex = /\@[\-a-z0-9]+/g;
@@ -3175,13 +3099,19 @@ const ugameSessions = Object.create(null);
 const twoFactorTokens = Object.create(null);
 const verifyEmailCodes = [];
 //////////////////////////////////////////////////
+// Gane List
+//////////////////////////////////////////////////
+const gameList = JSON.parse(fs.readFileSync("./local/list_static.json", "utf-8"));
+for (const e of gameList)
+    e.count = parseInt(await optGet(countDB, e.date.toString(36)) || "0", 36) || 1;
+//////////////////////////////////////////////////
 // GPU Worker
 //////////////////////////////////////////////////
 const gpuLock = new NettleWeb.AsyncLock();
 const llama = await getLlama({
-    gpu: false,
+    gpu: "cuda",
     build: "auto",
-    maxThreads: 8,
+    maxThreads: 512,
     progressLogs: true,
     usePrebuiltBinaries: false,
     existingPrebuiltBinaryMustMatchBuildOptions: true
@@ -3195,6 +3125,8 @@ const model = await llama.loadModel({
     ignoreMemorySafetyChecks: true,
     defaultContextFlashAttention: true
 });
+// const octokit = new Octokit({
+// });
 //////////////////////////////////////////////////
 // Discord Bot
 //////////////////////////////////////////////////
@@ -3321,7 +3253,7 @@ const httpServer = uWebSocket.SSLApp({
             res.writeStatus("400").writeHeader("Content-Type", "text/plain").end("400 Bad Request", true);
             return;
         }
-        if ((host === "service.nettleweb.com" || host === "api-v3.sharstonbooks.co.uk")) {
+        if (host === "service.nettleweb.com" || host === "api-v3.sharstonbooks.co.uk") {
             eio.handleUpgrade(res, req, ctx);
             return;
         }
@@ -3333,22 +3265,36 @@ const httpServer = uWebSocket.SSLApp({
     sendPingsAutomatically: true,
     closeOnBackpressureLimit: true
 }).any("/*", (res, req) => {
+    const path = req.getUrl();
+    const host = req.getHeader("host");
+    if (host.length < 3) {
+        res.writeStatus("400").writeHeader("Content-Type", "text/plain").end("400 Bad Request", true);
+        return;
+    }
+    if ((host === "service.nettleweb.com" || host === "api-v3.sharstonbooks.co.uk") && path.startsWith("/K7e8UQ1JqnTj/")) {
+        eio.handleRequest(res, req);
+        return;
+    }
+    switch (req.getCaseSensitiveMethod()) {
+        case "GET":
+        case "HEAD":
+            break;
+        case "OPTIONS":
+            res.writeStatus("200").writeHeader("Allow", "GET, HEAD, OPTIONS").end();
+            return;
+        default:
+            res.writeStatus("405")
+                .writeHeader("Allow", "GET, HEAD, OPTIONS")
+                .writeHeader("Content-Type", "text/plain")
+                .end("405 Method Not Allowed", true);
+            return;
+    }
+    res.onAborted(() => {
+        // most request don't support abortsignal so ignoring the listener
+        res.aborted = true;
+    });
     try {
-        const path = req.getUrl();
-        const host = req.getHeader("host");
-        if (host.length < 3) {
-            res.writeStatus("400").writeHeader("Content-Type", "text/plain").end("400 Bad Request", true);
-            return;
-        }
-        if ((host === "service.nettleweb.com" || host === "api-v3.sharstonbooks.co.uk") && path.startsWith("/K7e8UQ1JqnTj/")) {
-            eio.handleRequest(res, req);
-            return;
-        }
-        res.onAborted(() => {
-            res.aborted = true;
-        });
-        const query = req.getQuery();
-        handleRequest(req.getCaseSensitiveMethod(), host, query ? path + "?" + query : path, res);
+        handleRequest(host, path, req.getQuery(), res);
     }
     catch (err) {
         console.error("HTTP Request Handler Error: ", err);
@@ -3425,7 +3371,15 @@ eio.on("connection", (socket) => {
                         socket.close(true);
                         return;
                     }
-                    handleFetch(buf[9], NettleWeb.NTON.decode(buf.subarray(10, length))).then((data) => {
+                    const func = sioPaths[buf[9]];
+                    if (func == null) {
+                        socket.close(true);
+                        return;
+                    }
+                    let data = NettleWeb.NTON.decode(buf.subarray(10, length)) || [];
+                    if (!Array.isArray(data))
+                        data = [data];
+                    Reflect.apply(func, void 0, data).then((data) => {
                         const raw = NettleWeb.NTON.encode(data);
                         const res = Buffer.alloc(raw.byteLength + 9);
                         res[0] = 12;

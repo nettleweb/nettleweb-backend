@@ -5,6 +5,13 @@ declare module "uWebSockets.js" {
 }
 
 declare global {
+	export interface Function {
+		(...args: any[]): any;
+	}
+	export interface AsyncFunction extends Function {
+		(...args: any[]): Promise<any>;
+	}
+
 	export const enum UserVip {
 		gold = 3,
 		diamond = 4
@@ -129,6 +136,7 @@ declare global {
 		likes = 77,
 		tunnel = 41,
 		articles = 47,
+		gamelist = 80,
 		gameinfo = 56,
 		uploadgame = 13,
 		uploadgame2 = 64,

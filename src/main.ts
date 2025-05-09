@@ -63,29 +63,14 @@ function generateTOTP(key: string, time: number): string {
 		(hash[offset + 3] & 0xff)) % 1e6).toString(10).padStart(6, "0");
 }
 
-function handleRequest(method: string, host: string, rawPath: string, res: uWebSocket.HttpResponse) {
-	switch (method) {
-		case "GET":
-		case "HEAD":
-			break;
-		case "OPTIONS":
-			res.writeStatus("200").writeHeader("Allow", "GET, HEAD, OPTIONS").end();
-			return;
-		default:
-			res.writeStatus("405")
-				.writeHeader("Allow", "GET, HEAD, OPTIONS")
-				.writeHeader("Content-Type", "text/plain")
-				.end("405 Method Not Allowed", true);
-			return;
-	}
-
+function handleRequest(host: string, path: string, query: string, res: uWebSocket.HttpResponse) {
 	if (host === "secure.nettleweb.com") {
-		const url = new URL(rawPath, "https://nettleweb.com/");
-		switch (url.pathname) {
+		switch (path) {
 			case "/dns":
 				{
-					const name = url.searchParams.get("n") || "";
-					const family = url.searchParams.get("f") || "4";
+					const data = new URLSearchParams(query);
+					const name = data.get("n") || "";
+					const family = data.get("f") || "4";
 
 					if (name.length < 3 || family.length !== 1) {
 						res.writeStatus("400").writeHeader("Content-Type", "text/plain").end("400 Bad Request", true);
@@ -100,7 +85,9 @@ function handleRequest(method: string, host: string, rawPath: string, res: uWebS
 							for (const e of addr || [])
 								data += e.address + ";" + e.ttl + "\n";
 
-							res.writeStatus("200").writeHeader("Content-Type", "text/plain").end(data);
+							res.cork(() => {
+								res.writeStatus("200").writeHeader("Content-Type", "text/plain").end(data);
+							});
 						}
 					};
 
@@ -112,7 +99,7 @@ function handleRequest(method: string, host: string, rawPath: string, res: uWebS
 				break;
 			case "/dyn":
 				{
-					const path = url.searchParams.get("p") || "";
+					const path = new URLSearchParams(query).get("p") || "";
 					if (path.length < 1) {
 						res.writeStatus("400").writeHeader("Content-Type", "text/plain").end("400 Bad Request", true);
 						return;
@@ -142,19 +129,6 @@ function handleRequest(method: string, host: string, rawPath: string, res: uWebS
 						return;
 					}
 
-					if (path === "/discord") {
-						fetchJSON("https://discord.com/api/guilds/998658232207814667/widget.json").then((data) => {
-							if (!res.aborted) {
-								if (data != null)
-									data = data.instant_invite;
-
-								res.writeStatus("200").writeHeader("Content-Type", "text/plain")
-									.end(redirectTemplate.replace("$URL", data || "https://discord.com/invite/djdH3kVd4v"), true);
-							}
-						});
-						return;
-					}
-
 					switch (path.slice(0, 3)) {
 						case "/u/":
 							{
@@ -162,10 +136,12 @@ function handleRequest(method: string, host: string, rawPath: string, res: uWebS
 								if (uid.length < 50) {
 									optUserInfo(uid).then((info) => {
 										if (!res.aborted) {
-											if (info != null)
-												res.writeStatus("301").writeHeader("Content-Type", "text/plain").writeHeader("Location", "/@" + info.id).end("301 Moved Permanently");
-											else
-												res.writeStatus("404").writeHeader("Content-Type", "text/plain").end("404 Not Found");
+											res.cork(() => {
+												if (info != null)
+													res.writeStatus("301").writeHeader("Content-Type", "text/plain").writeHeader("Location", "/@" + info.id).end("301 Moved Permanently");
+												else
+													res.writeStatus("404").writeHeader("Content-Type", "text/plain").end("404 Not Found");
+											});
 										}
 									});
 									return;
@@ -194,14 +170,16 @@ function handleRequest(method: string, host: string, rawPath: string, res: uWebS
 								if (user.length <= 50) {
 									optGet(idDB, user).then((uid) => {
 										if (!res.aborted) {
-											if (uid != null) {
-												res.writeStatus("200").writeHeader("Content-Type", "text/plain").end(nettleTemplate
-													.replace("$KW", "")
-													.replace("$DESC", "View @" + user + "'s profile at NettleWeb; Join NettleWeb today to play, chat and share within our community!")
-													.replace("$LINK", "https://nettleweb.com/@" + user)
-													.replace("$TITLE", "NettleWeb")
-													.replace("$CONTENT", "<h1> - NettleWeb -  User Profile -- @" + user + "</h1><hr /><br /><div>Loading...</div>"));
-											} else res.writeStatus("404").writeHeader("Content-Type", "text/plain").end("404 Not Found");
+											res.cork(() => {
+												if (uid != null) {
+													res.writeStatus("200").writeHeader("Content-Type", "text/plain").end(nettleTemplate
+														.replace("$KW", "")
+														.replace("$DESC", "View @" + user + "'s profile at NettleWeb; Join NettleWeb today to play, chat and share within our community!")
+														.replace("$LINK", "https://nettleweb.com/@" + user)
+														.replace("$TITLE", "NettleWeb")
+														.replace("$CONTENT", "<h1> - NettleWeb -  User Profile -- @" + user + "</h1><hr /><br /><div>Loading...</div>"));
+												} else res.writeStatus("404").writeHeader("Content-Type", "text/plain").end("404 Not Found");
+											});
 										}
 									});
 									return;
@@ -266,7 +244,7 @@ function handleRequest(method: string, host: string, rawPath: string, res: uWebS
 				break;
 			case "/user.jpg":
 				{
-					const id = url.searchParams.get("q") || "";
+					const id = new URLSearchParams(query).get("q") || "";
 					if (id.length < 1 || id.length > 50) {
 						res.writeStatus("400").writeHeader("Content-Type", "text/plain").end("400 Bad Request", true);
 						return;
@@ -281,7 +259,7 @@ function handleRequest(method: string, host: string, rawPath: string, res: uWebS
 				break;
 			case "/prev.jpg":
 				{
-					const id = url.searchParams.get("q") || "";
+					const id = new URLSearchParams(query).get("q") || "";
 					if (id.length < 8 || id.length > 20) {
 						res.writeStatus("400").writeHeader("Content-Type", "text/plain").end("400 Bad Request", true);
 						return;
@@ -2792,6 +2770,10 @@ async function handleArticles(): Promise<any> {
 	return JSON.parse(await fs.promises.readFile("./local/articles.json", "utf-8"));
 }
 
+async function handleGameList(): Promise<any> {
+	return gameList;
+}
+
 async function handleGameInfo(id: number): Promise<any> {
 	if (!Number.isSafeInteger(id) || id < 1640995200000 || id > Date.now())
 		throw new Error("Invalid game ID");
@@ -2953,134 +2935,74 @@ async function handleUploadGame2(secrets: string, sid: string, buf: Uint8Array, 
 	}
 }
 
-function handleFetch(path: SIOPath, data: any): Promise<any> {
-	switch (path) {
-		case SIOPath.login:
-			return handleLogin(data);
-		case SIOPath.login2:
-			return handleLogin2(data[0], data[1]);
-		case SIOPath.register:
-			return handleRegister(data[0], data[1], data[2]);
-		case SIOPath.verifyemail:
-			return handleVerifyEmail(data[0], data[1]);
-		case SIOPath.verifyemail2:
-			return handleVerifyEmail2(data[0], data[1]);
-		case SIOPath.revokesecrets:
-			return handleRevokeSecrets(data);
-		case SIOPath.resetpassword:
-			return handleResetPassword(data);
-		case SIOPath.resetpassword2:
-			return handleResetPassword2(data[0], data[1]);
-		case SIOPath.enabletwofactor:
-			return handleEnableTwoFactor(data[0], data[1], data[2]);
-		case SIOPath.verifytwofactor:
-			return handleVerifyTwoFactor(data[0], data[1]);
-		case SIOPath.disabletwofactor:
-			return handleDisableTwoFactor(data[0], data[1]);
-		case SIOPath.userinfo:
-			return handleUserInfo(data);
-		case SIOPath.userdata:
-			return handleUserData(data);
-		case SIOPath.changeid:
-			return handleChangeId(data[0], data[1]);
-		case SIOPath.changebio:
-			return handleChangeBio(data[0], data[1]);
-		case SIOPath.changename:
-			return handleChangeName(data[0], data[1]);
-		case SIOPath.changeemail:
-			return handleChangeEmail(data[0], data[1]);
-		case SIOPath.changeavatar:
-			return handleChangeAvatar(data[0], data[1]);
-		case SIOPath.changePassword:
-			return handleChangePassword(data[0], data[1], data[2]);
-		case SIOPath.addfriend:
-			return handleAddFriend(data[0], data[1]);
-		case SIOPath.delfriend:
-			return handleDelFriend(data[0], data[1]);
-		case SIOPath.getfriends:
-			return handleGetFriends(data[0], data[1]);
-		case SIOPath.getchannels:
-			return handleGetChannels(data);
-		case SIOPath.getcomments:
-			return handleGetComments(data[0], data[1], data[2]);
-		case SIOPath.getmessages:
-			return handleGetMessages(data[0], data[1], data[2], data[3]);
-		case SIOPath.postcomment:
-			return handlePostComment(data[0], data[1], data[2]);
-		case SIOPath.postmessage:
-			return handlePostMessage(data[0], data[1], data[2]);
-		case SIOPath.editcomment:
-			return handleEditComment(data[0], data[1], data[2], data[3]);
-		case SIOPath.editmessage:
-			return handleEditMessage(data[0], data[1], data[2], data[3]);
-		case SIOPath.newdmchannel:
-			return handleNewDMChannel(data[0], data[1]);
-		case SIOPath.newgroupchat:
-			return handleNewGroupChat(data[0], data[1]);
-		case SIOPath.getgroupinfo:
-			return handleGetGroupInfo(data);
-		case SIOPath.getgroupusers:
-			return handleGetGroupUsers(data[0], data[1], data[2]);
-		case SIOPath.kickgroupuser:
-			return handleKickGroupUser(data[0], data[1], data[2]);
-		case SIOPath.joingroupchat:
-			return handleJoinGroupChat(data[0], data[1]);
-		case SIOPath.leavegroupchat:
-			return handleLeaveGroupChat(data[0], data[1]);
-		case SIOPath.changegroupname:
-			return handleChangeGroupName(data[0], data[1], data[2]);
-		case SIOPath.postFileMessage:
-			return handlePostFileMessage(data[0], data[1], data[2]);
-		case SIOPath.requestmessages:
-			return handleRequestMessages(data[0], data[1], data[2]);
-		case SIOPath.requestchannels:
-			return handleRequestChannels();
-		case SIOPath.getnotifications:
-			return handleGetNotifications(data);
-		case SIOPath.store:
-			return handleStore();
-		case SIOPath.addproduct:
-			return handleAddProduct(data[0], data[1], data[2], data[3], data[4], data[5], data[6], data[7], data[8], data[9]);
-		case SIOPath.getBOrders:
-			return handleGetBOrders(data);
-		case SIOPath.getSOrders:
-			return handleGetSOrders(data);
-		case SIOPath.cancelorder:
-			return handleCancelOrder(data[0], data[1], data[2]);
-		case SIOPath.confirmorder:
-			return handleConfirmOrder(data[0], data[1]);
-		case SIOPath.updatepayment:
-			return handleUpdatePayment(data[0], data[1], data[2]);
-		case SIOPath.ytsearch:
-			return handleYtSearch(data[0], data[1], data[2], data[3], data[4]);
-		case SIOPath.ytstream:
-			return handleYtStream(data[0], data[1]);
-		case SIOPath.ytchannel:
-			return handleYtChannel(data[0], data[1]);
-		case SIOPath.ytplaylist:
-			return handleYtPlaylist(data[0], data[1], data[2]);
-		case SIOPath.yttrending:
-			return handleYtTrending(data[0], data[1]);
-		case SIOPath.ytservices:
-			return handleYtServices();
-		case SIOPath.like:
-			return handleLike(data[0], data[1]);
-		case SIOPath.tunnel:
-			return handleTunnel(data[0], data[1]);
-		case SIOPath.articles:
-			return handleArticles();
-		case SIOPath.gameinfo:
-			return handleGameInfo(data);
-		case SIOPath.uploadgame:
-			return handleUploadGame(data[0], data[1], data[2], data[3], data[4]);
-		case SIOPath.uploadgame2:
-			return handleUploadGame2(data[0], data[1], data[2], data[3]);
-		case SIOPath.editgameinfo:
-			return handleEditInfo(data[0], data[1], data[2], data[3], data[4]);
-		default:
-			return Promise.reject("Error: Invalid operation: " + path);
-	}
-}
+const sioPaths: Record<number, AsyncFunction> = {
+	[SIOPath.login]: handleLogin,
+	[SIOPath.login2]: handleLogin2,
+	[SIOPath.register]: handleRegister,
+	[SIOPath.verifyemail]: handleVerifyEmail,
+	[SIOPath.verifyemail2]: handleVerifyEmail2,
+	[SIOPath.revokesecrets]: handleRevokeSecrets,
+	[SIOPath.resetpassword]: handleResetPassword,
+	[SIOPath.resetpassword2]: handleResetPassword2,
+	[SIOPath.enabletwofactor]: handleEnableTwoFactor,
+	[SIOPath.verifytwofactor]: handleVerifyTwoFactor,
+	[SIOPath.disabletwofactor]: handleDisableTwoFactor,
+	[SIOPath.userinfo]: handleUserInfo,
+	[SIOPath.userdata]: handleUserData,
+	[SIOPath.changeid]: handleChangeId,
+	[SIOPath.changebio]: handleChangeBio,
+	[SIOPath.changename]: handleChangeName,
+	[SIOPath.changeemail]: handleChangeEmail,
+	[SIOPath.changeavatar]: handleChangeAvatar,
+	[SIOPath.changePassword]: handleChangePassword,
+
+	[SIOPath.addfriend]: handleAddFriend,
+	[SIOPath.delfriend]: handleDelFriend,
+	[SIOPath.getfriends]: handleGetFriends,
+	[SIOPath.getchannels]: handleGetChannels,
+	[SIOPath.getcomments]: handleGetComments,
+	[SIOPath.getmessages]: handleGetMessages,
+	[SIOPath.postcomment]: handlePostComment,
+	[SIOPath.postmessage]: handlePostMessage,
+	[SIOPath.editcomment]: handleEditComment,
+	[SIOPath.editmessage]: handleEditMessage,
+	[SIOPath.newdmchannel]: handleNewDMChannel,
+	[SIOPath.newgroupchat]: handleNewGroupChat,
+	[SIOPath.getgroupinfo]: handleGetGroupInfo,
+	[SIOPath.getgroupusers]: handleGetGroupUsers,
+	[SIOPath.kickgroupuser]: handleKickGroupUser,
+	[SIOPath.joingroupchat]: handleJoinGroupChat,
+	[SIOPath.leavegroupchat]: handleLeaveGroupChat,
+	[SIOPath.changegroupname]: handleChangeGroupName,
+	[SIOPath.postFileMessage]: handlePostFileMessage,
+	[SIOPath.requestmessages]: handleRequestMessages,
+	[SIOPath.requestchannels]: handleRequestChannels,
+	[SIOPath.getnotifications]: handleGetNotifications,
+
+	[SIOPath.store]: handleStore,
+	[SIOPath.addproduct]: handleAddProduct,
+	[SIOPath.getBOrders]: handleGetBOrders,
+	[SIOPath.getSOrders]: handleGetSOrders,
+	[SIOPath.cancelorder]: handleCancelOrder,
+	[SIOPath.confirmorder]: handleConfirmOrder,
+	[SIOPath.updatepayment]: handleUpdatePayment,
+
+	[SIOPath.ytsearch]: handleYtSearch,
+	[SIOPath.ytstream]: handleYtStream,
+	[SIOPath.ytchannel]: handleYtChannel,
+	[SIOPath.ytplaylist]: handleYtPlaylist,
+	[SIOPath.yttrending]: handleYtTrending,
+	[SIOPath.ytservices]: handleYtServices,
+
+	[SIOPath.like]: handleLike,
+	[SIOPath.tunnel]: handleTunnel,
+	[SIOPath.articles]: handleArticles,
+	[SIOPath.gamelist]: handleGameList,
+	[SIOPath.gameinfo]: handleGameInfo,
+	[SIOPath.uploadgame]: handleUploadGame,
+	[SIOPath.uploadgame2]: handleUploadGame2,
+	[SIOPath.editgameinfo]: handleEditInfo
+};
 
 async function handleGPTReq(socket: Socket, messages: any[]) {
 	const { llamaModelB1: b1, llamaModelB2: b2, llamaModelEOS: eos } = config;
@@ -3144,8 +3066,13 @@ async function handleGPTReq(socket: Socket, messages: any[]) {
 			},
 			sequences: 1,
 			batchSize: 512,
-			contextSize: 2048,
-			createSignal: signal
+			contextSize: "auto",
+			createSignal: signal,
+			flashAttention: true,
+			failedCreationRemedy: {
+				retries: 10,
+				autoContextSizeShrink: 0.14
+			}
 		});
 		sequence = context.getSequence({
 			contextShift: {
@@ -3156,7 +3083,7 @@ async function handleGPTReq(socket: Socket, messages: any[]) {
 
 		const tokens: Token[] = [];
 
-		for await (const token of sequence.evaluate(model.tokenize(prompt, true), {
+		for await (const token of sequence.evaluate(model.tokenize(prompt, true, "trimLeadingSpace"), {
 			seed: 0,
 			minP: 0,
 			topK: 40,
@@ -3273,7 +3200,7 @@ function startYTProxyServer(): subprocess.ChildProcess {
 		"-jar", Path.resolve("./res/YTProxy-0.1.0.jar"),
 		"-host", "127.0.0.1",
 		"-port", "8080",
-		"-proxy", "socks5://127.0.0.1:9050"
+		//"-proxy", "socks5://127.0.0.1:9050"
 	], {
 		env: {
 			"PATH": Path.dirname(process.execPath) + ":" + (env["PATH"] || "/sbin:/bin"),
@@ -3378,8 +3305,6 @@ const config = Object.freeze(Object.setPrototypeOf(JSON.parse(fs.readFileSync(".
 const favicon = fs.readFileSync("./res/favicon.ico");
 
 const sockets: Map<string, Socket> = new Map();
-
-const gameList = Object.freeze(JSON.parse(fs.readFileSync("./local/list_static.json", "utf-8")));
 
 const userRegex = /^[\-a-z0-9]+$/;
 
@@ -3738,6 +3663,15 @@ const verifyEmailCodes: ({
 	readonly email: string;
 })[] = [];
 
+
+//////////////////////////////////////////////////
+// Gane List
+//////////////////////////////////////////////////
+
+const gameList = JSON.parse(fs.readFileSync("./local/list_static.json", "utf-8"));
+for (const e of gameList)
+	e.count = parseInt(await optGet(countDB, e.date.toString(36)) || "0", 36) || 1;
+
 //////////////////////////////////////////////////
 // GPU Worker
 //////////////////////////////////////////////////
@@ -3745,9 +3679,9 @@ const verifyEmailCodes: ({
 const gpuLock = new NettleWeb.AsyncLock();
 
 const llama = await getLlama({
-	gpu: false,
+	gpu: "cuda",
 	build: "auto",
-	maxThreads: 8,
+	maxThreads: 512,
 	progressLogs: true,
 	usePrebuiltBinaries: false,
 	existingPrebuiltBinaryMustMatchBuildOptions: true
@@ -3761,6 +3695,10 @@ const model = await llama.loadModel({
 	ignoreMemorySafetyChecks: true,
 	defaultContextFlashAttention: true
 });
+
+// const octokit = new Octokit({
+	
+// });
 
 //////////////////////////////////////////////////
 // Discord Bot
@@ -3898,7 +3836,7 @@ const httpServer = uWebSocket.SSLApp({
 			res.writeStatus("400").writeHeader("Content-Type", "text/plain").end("400 Bad Request", true);
 			return;
 		}
-		if ((host === "service.nettleweb.com" || host === "api-v3.sharstonbooks.co.uk")) {
+		if (host === "service.nettleweb.com" || host === "api-v3.sharstonbooks.co.uk") {
 			(eio as any).handleUpgrade(res, req, ctx);
 			return;
 		}
@@ -3911,25 +3849,40 @@ const httpServer = uWebSocket.SSLApp({
 	sendPingsAutomatically: true,
 	closeOnBackpressureLimit: true
 }).any("/*", (res, req) => {
+	const path = req.getUrl();
+	const host = req.getHeader("host");
+
+	if (host.length < 3) {
+		res.writeStatus("400").writeHeader("Content-Type", "text/plain").end("400 Bad Request", true);
+		return;
+	}
+	if ((host === "service.nettleweb.com" || host === "api-v3.sharstonbooks.co.uk") && path.startsWith("/K7e8UQ1JqnTj/")) {
+		(eio as any).handleRequest(res, req);
+		return;
+	}
+
+	switch (req.getCaseSensitiveMethod()) {
+		case "GET":
+		case "HEAD":
+			break;
+		case "OPTIONS":
+			res.writeStatus("200").writeHeader("Allow", "GET, HEAD, OPTIONS").end();
+			return;
+		default:
+			res.writeStatus("405")
+				.writeHeader("Allow", "GET, HEAD, OPTIONS")
+				.writeHeader("Content-Type", "text/plain")
+				.end("405 Method Not Allowed", true);
+			return;
+	}
+
+	res.onAborted(() => {
+		// most request don't support abortsignal so ignoring the listener
+		res.aborted = true;
+	});
+
 	try {
-		const path = req.getUrl();
-		const host = req.getHeader("host");
-
-		if (host.length < 3) {
-			res.writeStatus("400").writeHeader("Content-Type", "text/plain").end("400 Bad Request", true);
-			return;
-		}
-		if ((host === "service.nettleweb.com" || host === "api-v3.sharstonbooks.co.uk") && path.startsWith("/K7e8UQ1JqnTj/")) {
-			(eio as any).handleRequest(res, req);
-			return;
-		}
-
-		res.onAborted(() => {
-			res.aborted = true;
-		});
-
-		const query = req.getQuery();
-		handleRequest(req.getCaseSensitiveMethod(), host, query ? path + "?" + query : path, res);
+		handleRequest(host, path, req.getQuery(), res);
 	} catch (err) {
 		console.error("HTTP Request Handler Error: ", err);
 		res.writeStatus("500").writeHeader("Content-Type", "text/plain").end("500 Internal Server Error", true);
@@ -4011,7 +3964,17 @@ eio.on("connection", (socket: Socket) => {
 						return;
 					}
 
-					handleFetch(buf[9], NettleWeb.NTON.decode(buf.subarray(10, length))).then((data) => {
+					const func = sioPaths[buf[9]];
+					if (func == null) {
+						socket.close(true);
+						return;
+					}
+
+					let data = NettleWeb.NTON.decode(buf.subarray(10, length)) || [];
+					if (!Array.isArray(data))
+						data = [data];
+
+					Reflect.apply(func, void 0, data).then((data: any) => {
 						const raw = NettleWeb.NTON.encode(data);
 						const res = Buffer.alloc(raw.byteLength + 9);
 
@@ -4019,7 +3982,7 @@ eio.on("connection", (socket: Socket) => {
 						res.set(raw, 9);
 						res.set(buf.subarray(1, 9), 1);
 						socket.send(res, { compress: true });
-					}).catch((err) => {
+					}).catch((err: Error) => {
 						console.error("API Request Error: ", err);
 
 						const raw = Buffer.from(String(err), "utf-8");
