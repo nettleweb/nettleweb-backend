@@ -113,6 +113,7 @@ declare global {
 		requestmessages = 7,
 		requestchannels = 22,
 		getnotifications = 60,
+		clearnotifications = 81,
 
 		// shop operations
 		store = 48,

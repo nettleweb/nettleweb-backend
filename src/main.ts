@@ -1,14 +1,15 @@
 import fs from "fs";
 import dns from "dns";
+import uWS from "uWebSockets.js";
 import Path from "path"
 import crypto from "crypto";
 import worker from "worker_threads";
 import process from "process";
 import NettleWeb from "@nettleweb/core";
 import subprocess from "child_process";
-import uWebSocket from "uWebSockets.js";
 import * as discord from "discord.js";
 import * as nodemailer from "nodemailer";
+import { unzip } from "fflate";
 import { uServer as Engine, Socket } from "engine.io";
 import { LlamaContext, LlamaContextSequence, Token, getLlama } from "node-llama-cpp";
 import { ClassicLevel } from "classic-level";
@@ -63,7 +64,7 @@ function generateTOTP(key: string, time: number): string {
 		(hash[offset + 3] & 0xff)) % 1e6).toString(10).padStart(6, "0");
 }
 
-function handleRequest(host: string, path: string, query: string, res: uWebSocket.HttpResponse) {
+function handleRequest(host: string, path: string, query: string, res: uWS.HttpResponse) {
 	if (host === "secure.nettleweb.com") {
 		switch (path) {
 			case "/dns":
@@ -2365,6 +2366,18 @@ async function handleGetNotifications(secrets: string): Promise<any[]> {
 	return list;
 }
 
+async function handleClearNotifications(secrets: string): Promise<void> {
+	if (typeof secrets !== "string" || secrets.length !== 2048)
+		throw new Error("Invalid token");
+
+	const uid = await optGet(secretsDB, secrets);
+	if (uid == null)
+		throw new Error("Invalid credentials");
+
+	await notificationDB.del(uid); // delete the list
+	await notificationDB.del("_$" + uid); // remove unread flag
+}
+
 async function handleStore(): Promise<any> {
 	return JSON.parse(await fs.promises.readFile("./local/store.json", "utf-8"), void 0);
 }
@@ -2896,43 +2909,95 @@ async function handleUploadGame2(secrets: string, sid: string, buf: Uint8Array, 
 
 	const path = "./local/sessions/" + sid;
 
-	await fs.promises.appendFile(path, buf, {
-		mode: 0o600,
-		flush: true
-	});
+	const fd = await fs.promises.open(path, "a+", 0o600);
+	await fd.appendFile(buf);
+	await fd.sync();
 
-	if (end) {
-		const { name, type } = session;
-		const ext = type === "dos" ? ".jsdos" : type === "flash" ? ".swf" : ".zip";
-		const file = Path.join("/games/", type, name.toLowerCase().replace(/[^0-9a-z\-]/g, (ch: string) => {
-			switch (ch) {
-				case "-":
-				case " ":
-				case "\t":
-				case "\n":
-					return "-";
-				default:
-					return "";
-			}
-		}) + ext);
-
-		const absFile = Path.join("./local/", file);
-		if (fs.existsSync(absFile))
-			throw new Error("Game already exists on the server");
-
-		fs.renameSync(path, absFile);
-
-		const list = JSON.parse(fs.readFileSync("./local/games/index.json", "utf-8"));
-		session.file = file;
-		session.date = Date.now();
-		list.push(session);
-
-		fs.writeFileSync("./local/games/index.json", JSON.stringify(list, void 0, "\t"), {
-			mode: 0o600,
-			flush: true,
-			encoding: "utf-8"
-		});
+	if (!end) {
+		await fd.close();
+		return;
 	}
+
+	const type = session.type;
+	const file = Path.join("/games/", type, session.name.toLowerCase().replace(/[^0-9a-z\-]/g, (ch: string) => {
+		switch (ch) {
+			case "-":
+			case " ":
+			case "\t":
+			case "\n":
+				return "-";
+			default:
+				return "";
+		}
+	}) + (type === "flash" ? ".swf" : type === "dos" ? ".jsdos" : "/"));
+
+	const absFile = Path.join("./local/", file);
+	if (fs.existsSync(absFile))
+		throw new Error("Game already exists on the server");
+
+	if (type === "html5") {
+		const size = fs.lstatSync(path, { throwIfNoEntry: true }).size;
+		const buf = Buffer.allocUnsafe(size);
+		await fd.read(buf, 0, size, 0)
+		await fd.close();
+		await fs.promises.rm(path, { force: true, maxRetries: 5 });
+
+		const data: Record<string, Uint8Array> = await new Promise((resolve, reject) => {
+			unzip(buf, (err, data) => {
+				if (err != null)
+					reject(err);
+				else
+					resolve(data);
+			});
+		});
+
+		const index = data["index.html"];
+		if (index == null)
+			throw new Error("Missing index.html entry within the ZIP file.");
+
+		delete data["index.html"];
+		await fs.promises.mkdir(absFile, { mode: 0o700, recursive: true });
+		await fs.promises.writeFile(absFile + "index.html", index, { mode: 0o600, flush: true });
+
+		for (const e of Object.keys(data)) {
+			const file = Path.join(absFile, e);
+			if (e[e.length - 1] === "/")
+				await fs.promises.mkdir(file, { mode: 0o700, recursive: true });
+			else
+				await fs.promises.writeFile(file, data[e], { mode: 0o600, flush: true });
+		}
+	} else {
+		const buf = Buffer.allocUnsafe(4);
+		await fd.read(buf, 0, 4, 0);
+		await fd.close();
+
+		// validate game file magic values
+		switch (type) {
+			case "dos":
+				if (buf[0] !== 0x50 || buf[1] !== 0x4B || buf[2] != 0x03 || buf[3] !== 0x04)
+					throw new Error("Invalid archive file");
+				break;
+			case "flash":
+				if ((buf[0] !== 0x43 && buf[0] !== 0x46) || buf[1] !== 0x57 || buf[2] !== 0x53) // 43 57 53 "CWS" 46 57 53 "FWS"
+					throw new Error("Invalid swf file");
+				break;
+			default:
+				throw new Error("Internal error: unexpected internal logic");
+		}
+
+		await fs.promises.rename(path, absFile);
+	}
+
+	const list = JSON.parse(fs.readFileSync("./local/games/index.json", "utf-8"));
+	session.file = file;
+	session.date = Date.now();
+	list.push(session);
+
+	fs.writeFileSync("./local/games/index.json", JSON.stringify(list, void 0, "\t"), {
+		mode: 0o600,
+		flush: true,
+		encoding: "utf-8"
+	});
 }
 
 const sioPaths: Record<number, AsyncFunction> = {
@@ -2978,6 +3043,7 @@ const sioPaths: Record<number, AsyncFunction> = {
 	[SIOPath.requestmessages]: handleRequestMessages,
 	[SIOPath.requestchannels]: handleRequestChannels,
 	[SIOPath.getnotifications]: handleGetNotifications,
+	[SIOPath.clearnotifications]: handleClearNotifications,
 
 	[SIOPath.store]: handleStore,
 	[SIOPath.addproduct]: handleAddProduct,
@@ -3669,8 +3735,13 @@ const verifyEmailCodes: ({
 //////////////////////////////////////////////////
 
 const gameList = JSON.parse(fs.readFileSync("./local/list_static.json", "utf-8"));
-for (const e of gameList)
-	e.count = parseInt(await optGet(countDB, e.date.toString(36)) || "0", 36) || 1;
+for (let i = 0; i < gameList.length; i++) {
+	const e = gameList[i];
+	if (e.hidden)
+		gameList.splice(i, 1);
+	else
+		e.count = parseInt(await optGet(countDB, e.date.toString(36)) || "0", 36) || 1;
+}
 
 //////////////////////////////////////////////////
 // GPU Worker
@@ -3685,7 +3756,16 @@ const llama = await getLlama({
 	progressLogs: true,
 	usePrebuiltBinaries: false,
 	existingPrebuiltBinaryMustMatchBuildOptions: true
+}).then(_ => _, (err) => {
+	console.error("Failed to initialize llama.cpp with cuda, falling back to software.", err);
+	return getLlama({
+		gpu: false,
+		build: "auto",
+		maxThreads: 16,
+		usePrebuiltBinaries: true
+	});
 });
+
 const model = await llama.loadModel({
 	useMmap: false,
 	useMlock: false,
@@ -3695,10 +3775,6 @@ const model = await llama.loadModel({
 	ignoreMemorySafetyChecks: true,
 	defaultContextFlashAttention: true
 });
-
-// const octokit = new Octokit({
-	
-// });
 
 //////////////////////////////////////////////////
 // Discord Bot
@@ -3814,7 +3890,7 @@ client.on("messageUpdate", (omsg, nmsg) => {
 // HTTP Server + Socket.io
 //////////////////////////////////////////////////
 
-const httpServer = uWebSocket.SSLApp({
+const httpServer = uWS.SSLApp({
 	key_file_name: "./local/ssl/key.txt",
 	cert_file_name: "./local/ssl/cert.txt"
 }).ws<any>("/K7e8UQ1JqnTj/*", {
@@ -3843,7 +3919,7 @@ const httpServer = uWebSocket.SSLApp({
 
 		res.writeStatus("403").writeHeader("Content-Type", "text/plain").end("403 Forbidden", true);
 	},
-	compression: uWebSocket.SHARED_COMPRESSOR | uWebSocket.SHARED_DECOMPRESSOR,
+	compression: uWS.SHARED_COMPRESSOR | uWS.SHARED_DECOMPRESSOR,
 	idleTimeout: 60,
 	maxPayloadLength: 15000000,
 	sendPingsAutomatically: true,
@@ -3976,7 +4052,7 @@ eio.on("connection", (socket: Socket) => {
 
 					Reflect.apply(func, void 0, data).then((data: any) => {
 						const raw = NettleWeb.NTON.encode(data);
-						const res = Buffer.alloc(raw.byteLength + 9);
+						const res = Buffer.allocUnsafe(raw.byteLength + 9);
 
 						res[0] = 12;
 						res.set(raw, 9);
@@ -3986,7 +4062,7 @@ eio.on("connection", (socket: Socket) => {
 						console.error("API Request Error: ", err);
 
 						const raw = Buffer.from(String(err), "utf-8");
-						const res = Buffer.alloc(raw.byteLength + 9);
+						const res = Buffer.allocUnsafe(raw.byteLength + 9);
 
 						res[0] = 13;
 						res.set(raw, 9);

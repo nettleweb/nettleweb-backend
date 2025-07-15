@@ -3,6 +3,8 @@
 <html xmlns="http://www.w3.org/1999/xhtml" lang="en">
 	<head>
 		<meta charset="utf-8" />
+		<meta http-equiv="origin-trial" content="A86A17H1ntJch8YynRIzQuwW/awhQvbL3deygjYvvaWvvHwJviuRtuqZZtG64hY1g8rIjieWqErUuQEFe/dD7H0AAABoeyJvcmlnaW4iOiJodHRwczovL25ldHRsZXdlYi5jb20iLCJmZWF0dXJlIjoiQ29lcENyZWRlbnRpYWxsZXNzIiwiZXhwaXJ5IjoxNzgwMzUxMjAwLCJpc1N1YmRvbWFpbiI6dHJ1ZX0=" />
+		<meta http-equiv="Content-Security-Policy" content="base-uri 'self'; font-src 'self'; script-src 'self'; worker-src 'self'; form-action 'self'; connect-src 'self' wss: https:; manifest-src 'self'; script-src-attr 'self'; script-src-elem 'self';" />
 		<meta name="referrer" content="no-referrer" />
 		<meta name="viewport" content="width=device-width,initial-scale=1" />
 		<meta name="keywords" content="$KW" />
@@ -22,64 +24,84 @@
 		<title>$TITLE</title>
 	</head>
 	<body>
-		<div id="error">Error Message</div>
-		<div id="overlay"></div>
-		<noscript><div>Error: This page could not function unless JavaScript is supported and enabled in your browser.</div></noscript>
-		<div id="navigation-bar">
+		<header>
 			<div id="logo"></div>
 			<div id="status"></div>
 			<div id="version"></div>
-			<input id="side-menu" type="checkbox"/>
+			<input id="side-menu" type="checkbox" />
 			<label for="side-menu" id="hamb">Menu</label>
-			<div id="nav-bar">
-				<button id="home-btn" type="button" data-current="true">Home</button>
-				<button id="game-btn" type="button">Games</button>
-				<button id="strm-btn" type="button">Videos</button>
-				<button id="apps-btn" type="button">Apps</button>
-				<button id="chat-btn" type="button">Chat</button>
-				<button id="info-btn" type="button">About</button>
-			</div>
+			<nav>
+				<ul>
+					<li><button id="home-btn" type="button">Home</button></li>
+					<li><button id="game-btn" type="button">Games</button></li>
+					<li><button id="strm-btn" type="button">Videos</button></li>
+					<li><button id="apps-btn" type="button">Apps</button></li>
+					<li><button id="chat-btn" type="button">Chat</button></li>
+					<li><button id="info-btn" type="button">About &amp; FAQ</button></li>
+				</ul>
+			</nav>
 			<button id="accn-btn" type="button" title="Login"></button>
 			<button id="nmsg-btn" type="button" title="Notifications"></button>
-		</div>
+		</header>
 		<div id="loading">Loading...</div>
 		<div id="content">
-			<div id="content-page">
-				<a href="/">Home</a>
-				<a href="/apps">Apps</a>
-				<a href="/games">Games</a>
-				<a href="/videos">Videos</a>
-				<a href="/about">About</a>
-				<hr />
+			<main id="content-page">
+				<header>
+					<a href="https://nettleweb.com/" target="_blank" rel="noopener">NettleWeb</a>
+					<nav>
+						<ul>
+							<li><a href="/">Home</a></li>
+							<li><a href="/games">Games</a></li>
+							<li><a href="/videos">Videos</a></li>
+							<li><a href="/apps">Apps</a></li>
+							<li><a href="/chat">Chat</a></li>
+							<li><a href="/about">About</a></li>
+						</ul>
+					</nav>
+				</header>
 				$CONTENT
-				<hr />
-				<a href="https://nettleweb.com/">Main Website</a>
-			</div>
-			<span id="bottom-widget"></span>
-			<span id="footer">
+			</main>
+			<footer>
 				<div>
-					<div>&copy;2025 nettleweb.com; All rights reserved.</div>
+					<div>
+						<a href="https://github.com/nettleweb" target="_blank" rel="noopener"><img src="res/github.svg" width="36" height="36" loading="lazy" decoding="async" draggable="false" alt="GitHub" title="GitHub" /></a>
+						<a href="https://discord.gg/djdH3kVd4v" target="_blank" rel="noopener"><img src="res/discord.svg" width="36" height="36" loading="lazy" decoding="async" draggable="false" alt="Discord" title="Discord" /></a>
+						<a href="https://www.youtube.com/@nettleweb" target="_blank" rel="noopener"><img src="res/youtube.svg" width="36" height="36" loading="lazy" decoding="async" draggable="false" alt="YouTube" title="YouTube" /></a>
+						<a href="https://www.facebook.com/nettleweb" target="_blank" rel="noopener"><img src="res/facebook.svg" width="36" height="36" loading="lazy" decoding="async" draggable="false" alt="Facebook" title="Facebook" /></a>
+						<a href="https://www.instagram.com/nettleweb" target="_blank" rel="noopener"><img src="res/instagram.svg" width="36" height="36" loading="lazy" decoding="async" draggable="false" alt="Instagram" title="Instagram" /></a>
+					</div>
+					<div>&#xa9;2025 NettleWeb Development Team; All rights reserved.</div>
 					<div>We are working hard to improve your user experience.</div>
+					<div><b>Liberty</b> - <b>Privacy</b> - <b>Community</b></div>
 				</div>
 				<div>
-					<a href="https://github.com/nettleweb" target="_blank" rel="noopener"><img src="res/github.svg" width="36" height="36" loading="lazy" decoding="async" draggable="false" alt="GitHub" title="GitHub" /></a>
-					<a href="https://discord.gg/djdH3kVd4v" target="_blank" rel="noopener"><img src="res/discord.svg" width="36" height="36" loading="lazy" decoding="async" draggable="false" alt="Discord" title="Discord" /></a>
-					<a href="https://www.youtube.com/@nettleweb" target="_blank" rel="noopener"><img src="res/youtube.svg" width="36" height="36" loading="lazy" decoding="async" draggable="false" alt="YouTube" title="YouTube" /></a>
-					<a href="https://www.facebook.com/nettleweb" target="_blank" rel="noopener"><img src="res/facebook.svg" width="36" height="36" loading="lazy" decoding="async" draggable="false" alt="Facebook" title="Facebook" /></a>
-					<a href="https://www.instagram.com/nettleweb" target="_blank" rel="noopener"><img src="res/instagram.svg" width="36" height="36" loading="lazy" decoding="async" draggable="false" alt="Instagram" title="Instagram" /></a>
+					<h2>Support</h2>
+					<ul>
+						<li><a href="https://discord.gg/djdH3kVd4v" target="_blank" rel="noopener">Get help</a></li>
+						<li><a href="mailto:support@nettleweb.com" target="_blank" rel="noopener">Contact us</a></li>
+						<li><a href="https://nettleweb.com/reportbug" target="_blank" rel="noopener">Report an issue</a></li>
+					</ul>
 				</div>
 				<div>
-					<a href="https://nettleweb.com/feedback" target="_blank" rel="noopener">Feedback</a><br />
-					<a href="mailto:support@nettleweb.com" target="_blank" rel="noopener">Contact us</a><br />
-					<a href="https://nettleweb.com/reportbug" target="_blank" rel="noopener">Report a bug</a><br />
-					<a href="https://nettleweb.com/privacy" target="_blank" rel="noopener">Privacy Policy</a><br />
-					<a href="https://nettleweb.com/terms" target="_blank" rel="noopener">Terms of Service</a>
+					<h2>Policies</h2>
+					<ul>
+						<li><a href="mailto:admin@nettleweb.com?subject=Report%20Content%20Abuse" target="_blank" rel="noopener">Report abuse</a></li>
+						<li><a href="https://nettleweb.com/privacy" target="_blank" rel="noopener">Privacy Policy</a></li>
+						<li><a href="https://nettleweb.com/terms" target="_blank" rel="noopener">Terms of Service</a></li>
+					</ul>
 				</div>
-			</span>
+			</footer>
 		</div>
-		<div id="nwidget"></div>
+		<div id="error">Error Message</div>
+		<noscript><div>Error: This page could not function unless JavaScript is supported and enabled in your browser.</div></noscript>
 		<button id="install" type="button"><span>Install App</span></button>
 		<button id="settings" type="button" title="Settings"></button>
+		<div id="overlay"></div>
+		<div id="nwidget">
+			<h2>Notifications</h2>
+			<div id="notif"></div>
+			<button id="nclear" type="button">Clear All</button>
+		</div>
 		<div id="frame-view">
 			<div id="frame"></div>
 			<button id="frame-close" type="button" title="Close"></button>

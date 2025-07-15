@@ -12,20 +12,27 @@
 		<title>Privacy Policy - NettleWeb</title>
 	</head>
 	<body>
-		<div id="navigation-bar">
-			<a id="logo" href="/" title="Return home page"></a>
+		<header>
+			<a id="logo" href="/" title="Home page"></a>
+			<div id="status"></div>
+			<div id="version"></div>
 			<input id="side-menu" type="checkbox" />
-			<label for="side-menu" id="hamb"><span>Menu</span></label>
-			<div id="nav-bar">
-				<a href="/" target="_self">Home</a>
-				<a href="/games" target="_self">Games</a>
-				<a href="/videos" target="_self">Video</a>
-				<a href="/apps" target="_self">Apps</a>
-				<a href="/chat" target="_self">Chat</a>
-				<a href="/about" target="_self">About</a>
-			</div>
-		</div>
-		<div id="s-content" class="text-body">
+			<label for="side-menu" id="hamb">Menu</label>
+			<nav>
+				<ul>
+					<li><a href="/">Home</a></li>
+					<li><a href="/games">Games</a></li>
+					<li><a href="/videos">Videos</a></li>
+					<li><a href="/apps">Apps</a></li>
+					<li><a href="/chat">Chat</a></li>
+					<li><a href="/about">About</a></li>
+				</ul>
+			</nav>
+			<button id="accn-btn" type="button" title="Login"></button>
+			<button id="nmsg-btn" type="button" title="Notifications"></button>
+		</header>
+		<div id="content" data-x="">
+			<main class="text-body">
 			<h1>Privacy Policy</h1>
 			<div><b>Last Updated:</b> 02/12/2025</div>
 			<p>Welcome to NettleWeb! We are committed to protecting the privacy and security of our users. This privacy policy governs the collection, use, and sharing of personal information by NettleWeb ("the Website") for the purposes of operating its services, including user login, data sharing, and chat features. The following terms and definitions apply unless otherwise noted. By using the Website, you agree to be bound by this policy. If you do not agree to its terms, you may not use the Website.</p>
@@ -108,26 +115,37 @@
 			<hr />
 			<p>By using our website, you acknowledge that you have read and understand this Privacy Policy. If you have any concerns or questions about this Privacy Policy, please <a href="mailto:support@nettleweb.com">contact us</a> via the link.</p>
 			<br />
-			<div id="footer">
+			</main>
+			<footer>
 				<div>
-					<div>&copy;2025 nettleweb.com; All rights reserved.</div>
+					<div>
+						<a href="https://github.com/nettleweb" target="_blank" rel="noopener"><img src="res/github.svg" width="36" height="36" loading="lazy" decoding="async" draggable="false" alt="GitHub" title="GitHub" /></a>
+						<a href="https://discord.gg/djdH3kVd4v" target="_blank" rel="noopener"><img src="res/discord.svg" width="36" height="36" loading="lazy" decoding="async" draggable="false" alt="Discord" title="Discord" /></a>
+						<a href="https://www.youtube.com/@nettleweb" target="_blank" rel="noopener"><img src="res/youtube.svg" width="36" height="36" loading="lazy" decoding="async" draggable="false" alt="YouTube" title="YouTube" /></a>
+						<a href="https://www.facebook.com/nettleweb" target="_blank" rel="noopener"><img src="res/facebook.svg" width="36" height="36" loading="lazy" decoding="async" draggable="false" alt="Facebook" title="Facebook" /></a>
+						<a href="https://www.instagram.com/nettleweb" target="_blank" rel="noopener"><img src="res/instagram.svg" width="36" height="36" loading="lazy" decoding="async" draggable="false" alt="Instagram" title="Instagram" /></a>
+					</div>
+					<div>&#xa9;2025 NettleWeb Development Team; All rights reserved.</div>
 					<div>We are working hard to improve your user experience.</div>
+					<div><b>Liberty</b> - <b>Privacy</b> - <b>Community</b></div>
 				</div>
 				<div>
-					<a href="https://github.com/nettleweb" target="_blank" rel="noopener"><img src="res/github.svg" width="36" height="36" loading="lazy" decoding="async" draggable="false" alt="GitHub" title="GitHub" /></a>
-					<a href="https://discord.gg/djdH3kVd4v" target="_blank" rel="noopener"><img src="res/discord.svg" width="36" height="36" loading="lazy" decoding="async" draggable="false" alt="Discord" title="Discord" /></a>
-					<a href="https://www.youtube.com/@nettleweb" target="_blank" rel="noopener"><img src="res/youtube.svg" width="36" height="36" loading="lazy" decoding="async" draggable="false" alt="YouTube" title="YouTube" /></a>
-					<a href="https://www.facebook.com/nettleweb" target="_blank" rel="noopener"><img src="res/facebook.svg" width="36" height="36" loading="lazy" decoding="async" draggable="false" alt="Facebook" title="Facebook" /></a>
-					<a href="https://www.instagram.com/nettleweb" target="_blank" rel="noopener"><img src="res/instagram.svg" width="36" height="36" loading="lazy" decoding="async" draggable="false" alt="Instagram" title="Instagram" /></a>
+					<h2>Support</h2>
+					<ul>
+						<li><a href="https://discord.gg/djdH3kVd4v" target="_blank" rel="noopener">Get help</a></li>
+						<li><a href="mailto:support@nettleweb.com" target="_blank" rel="noopener">Contact us</a></li>
+						<li><a href="https://nettleweb.com/reportbug" target="_blank" rel="noopener">Report an issue</a></li>
+					</ul>
 				</div>
 				<div>
-					<a href="https://nettleweb.com/feedback" target="_blank" rel="noopener">Feedback</a><br />
-					<a href="mailto:support@nettleweb.com" target="_blank" rel="noopener">Contact us</a><br />
-					<a href="https://nettleweb.com/reportbug" target="_blank" rel="noopener">Report a bug</a><br />
-					<a href="https://nettleweb.com/privacy" target="_blank" rel="noopener">Privacy Policy</a><br />
-					<a href="https://nettleweb.com/terms" target="_blank" rel="noopener">Terms of Service</a>
+					<h2>Policies</h2>
+					<ul>
+						<li><a href="mailto:admin@nettleweb.com?subject=Report%20Content%20Abuse" target="_blank" rel="noopener">Report abuse</a></li>
+						<li><a href="https://nettleweb.com/privacy" target="_blank" rel="noopener">Privacy Policy</a></li>
+						<li><a href="https://nettleweb.com/terms" target="_blank" rel="noopener">Terms of Service</a></li>
+					</ul>
 				</div>
-			</div>
+			</footer>
 		</div>
 	</body>
 </html>
