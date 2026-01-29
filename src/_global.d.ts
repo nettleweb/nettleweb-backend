@@ -30,6 +30,25 @@ declare global {
 		readonly password: string | null;
 	}
 
+	export const enum GameType {
+		html5 = "html5",
+		flash = "flash",
+		dos = "dos"
+	}
+
+	export interface GameInfo {
+		readonly type: GameType;
+		readonly date: number;
+		readonly file: string;
+
+		name: string;
+		tags: string;
+		desc: string;
+		user?: string | nul;
+		count?: number | nul;
+		hidden?: boolean | nul;
+	}
+
 	export interface OrderInfo {
 		readonly id: string;
 		readonly pros: string[];

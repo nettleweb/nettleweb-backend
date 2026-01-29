@@ -52,10 +52,10 @@ function generateTOTP(key: string, time: number): string {
 	timeBuf.setBigUint64(0, BigInt(time) / 30000n, false);
 
 	// Create a HMAC-SHA1 hash
-	const hmac = crypto.createHmac("sha1", NettleWeb.Base32.decode(key));
-	hmac.update(new Uint8Array(timeBuf.buffer, 0, 8));
+	const hmac = new NettleWeb.HmacSha1Stream(NettleWeb.Base32.decode(key));
+	hmac._write(new Uint8Array(timeBuf.buffer, 0, 8));
 
-	const hash = hmac.digest();
+	const hash = hmac.hash();
 	const offset = hash[hash.length - 1] & 0xf;
 
 	return (((hash[offset] & 0x7f) << 24 |
@@ -107,26 +107,6 @@ function handleRequest(host: string, path: string, query: string, res: uWS.HttpR
 					}
 					if (path in pages) {
 						res.writeStatus("200").writeHeader("Content-Type", "text/plain").end(pages[path]);
-						return;
-					}
-
-					if (path === "/games") {
-						let content: string = `<h1>NettleWeb Games</h1>
-						<h2>Popular</h2><div>Loading...</div>
-						<h2>Trending</h2><div>Loading...</div>
-						<h2>Newly Added</h2><div>Loading...</div>
-						<h2>All Game Index</h2><br />`;
-
-						for (const game of gameList)
-							content += "<div><a href=\"/" + game.date.toString(36) + "\">" + escapeHTML(game.name) + "</a></div>";
-
-						res.writeStatus("200").writeHeader("Content-Type", "text/plain").end(nettleTemplate
-							.replace("$KW", "")
-							.replace("$DESC", "Play 3500+ HTML5, Flash, and classic DOS games online, plus console game emulators and a community-driven game sharing platform. Join the ultimate gaming experience on NettleWeb!")
-							.replace("$LINK", "https://nettleweb.com/games")
-							.replace("$TITLE", "NettleWeb Games")
-							.replace("$CONTENT", content));
-
 						return;
 					}
 
@@ -2808,49 +2788,6 @@ async function handleGameInfo(id: number): Promise<any> {
 	throw new Error("Game does not exist: " + id);
 }
 
-async function handleEditInfo(secrets: string, id: number, name: string, tags: string, desc: string): Promise<void> {
-	if (typeof secrets !== "string" || secrets.length !== 2048)
-		throw new Error("Invalid token");
-	if (typeof id !== "number" || !Number.isSafeInteger(id) || id < 0)
-		throw new Error("Invalid game id");
-	if (typeof name !== "string" || (name = name.trim()).length < 1 || name.length > 256)
-		throw new Error("Invalid game name");
-	if (typeof tags !== "string" || (tags = tags.toLowerCase().trim()).length > 300)
-		throw new Error("Invalid game labels");
-	if (typeof desc !== "string" || (desc = desc.trim()).length > 5000)
-		throw new Error("Invalid game description");
-
-	const uid = await optGet(secretsDB, secrets);
-	if (uid == null)
-		throw new Error("Invalid credentials");
-
-	let game: any;
-
-	for (const it of gameList) {
-		if (it.date === id) {
-			game = it;
-			break;
-		}
-	}
-
-	if (game == null)
-		throw new Error("Game does not exist: " + id);
-
-	game.name = name;
-	game.tags = tags;
-	game.desc = desc;
-
-	{
-		const list = JSON.parse(fs.readFileSync("./local/games/edit.json", "utf-8"));
-		list.unshift(game);
-		fs.writeFileSync("./local/games/edit.json", JSON.stringify(list, void 0, "\t"), {
-			mode: 0o600,
-			flush: true,
-			encoding: "utf-8"
-		});
-	}
-}
-
 async function handleUploadGame(secrets: string, name: string, type: string, tags: string, desc: string): Promise<string> {
 	if (typeof secrets !== "string" || secrets.length !== 2048)
 		throw new Error("Invalid token");
@@ -3000,6 +2937,41 @@ async function handleUploadGame2(secrets: string, sid: string, buf: Uint8Array, 
 	});
 }
 
+async function handleEditGameInfo(secrets: string, id: number, name: string, tags: string, desc: string): Promise<void> {
+	if (typeof secrets !== "string" || secrets.length !== 2048)
+		throw new Error("Invalid token");
+	if (typeof id !== "number" || !Number.isSafeInteger(id) || id < 0)
+		throw new Error("Invalid game id");
+	if (typeof name !== "string" || (name = name.trim()).length < 1 || name.length > 256)
+		throw new Error("Invalid game name");
+	if (typeof tags !== "string" || (tags = tags.toLowerCase().trim()).length > 300)
+		throw new Error("Invalid game labels");
+	if (typeof desc !== "string" || (desc = desc.trim()).length > 5000)
+		throw new Error("Invalid game description");
+
+	const uid = await optGet(secretsDB, secrets);
+	if (uid == null)
+		throw new Error("Invalid credentials");
+
+	for (const game of gameList) {
+		if (game.date === id) {
+			if (game.user !== uid)
+				throw new Error("Invalid access");
+
+			game.name = name;
+			game.tags = tags;
+			game.desc = desc;
+			break;
+		}
+	}
+
+	fs.writeFileSync("./local/list_static.json", JSON.stringify(gameList, void 0, "\t"), {
+		mode: 0o600,
+		flush: true,
+		encoding: "utf-8"
+	});
+}
+
 const sioPaths: Record<number, AsyncFunction> = {
 	[SIOPath.login]: handleLogin,
 	[SIOPath.login2]: handleLogin2,
@@ -3067,7 +3039,7 @@ const sioPaths: Record<number, AsyncFunction> = {
 	[SIOPath.gameinfo]: handleGameInfo,
 	[SIOPath.uploadgame]: handleUploadGame,
 	[SIOPath.uploadgame2]: handleUploadGame2,
-	[SIOPath.editgameinfo]: handleEditInfo
+	[SIOPath.editgameinfo]: handleEditGameInfo
 };
 
 async function handleGPTReq(socket: Socket, messages: any[]) {
@@ -3398,12 +3370,10 @@ const pages: Record<string, string> = Object.freeze(Object.setPrototypeOf({
 		.replace("$DESC", "Play free online games, watch exclusive videos, and interact with a community that values your privacy. Explore our collection of HTML5, Flash, and classic games, engage in live chat, and enjoy a social experience without the snooping.")
 		.replace("$LINK", "https://nettleweb.com/")
 		.replace("$TITLE", "NettleWeb")
-		.replace("$CONTENT",
-			`<h1>NettleWeb - Your ultimate internet hub!</h1>
-	<div id="banner"></div>
+		.replace("$CONTENT", `<div id="banner"></div>
 	<div id="notice"></div>
-	<form id="search" class="search" action="/search.html" method="get" target="_blank">
-		<input name="q" type="text" required="" minlength="1" maxlength="50" placeholder="Search the internet" autocomplete="off" />
+	<form id="search" class="search" action="null" method="post">
+		<input name="q" type="text" maxlength="50" placeholder="Search the internet" autocomplete="off" />
 		<button type="submit" title="Search"></button>
 	</form>
 	<div id="menu">
@@ -3426,23 +3396,35 @@ const pages: Record<string, string> = Object.freeze(Object.setPrototypeOf({
 	</div>
 	<div id="discover">
 		<h3>Weather</h3>
-		<div id="weather">Loading...</div>
+		<div id="weather">
+			<embed type="text/plain" width="1024" height="768" src="weather.html" />
+		</div>
 		<hr />
 		<h3>Top Headlines</h3>
 		<div id="headlines" class="list-body">Loading...</div>
 	</div>`),
 	"/apps": nettleTemplate
 		.replace("$KW", "nettleweb,games,videos,chat,free,online")
-		.replace("$DESC", "Discover a treasure trove of useful tools and apps, including unblocker, game emulators, PC emulators, and private search engines. Explore the website for a variety of online resources and features.")
+		.replace("$DESC", "Discover a treasure trove of useful tools and apps, including game emulators, PC emulators, and private search engines. Explore the website for a variety of online resources and features.")
 		.replace("$LINK", "https://nettleweb.com/apps")
 		.replace("$TITLE", "NettleWeb Apps")
-		.replace("$CONTENT",
-			`<h1>NettleWeb Apps</h1>
-	<button id="u" type="button" class="pri-button">Unblоcкеr</button>
-	<button id="e" type="button" class="pri-button">Game Emulator</button>
-	<button id="d" type="button" class="pri-button">Calculator</button>
-	<button id="p" type="button" class="pri-button">PC Emulator</button>
-	<button id="c" type="button" class="pri-button">Debug Console</button>`),
+		.replace("$CONTENT", `<h1>Apps</h1>
+	<div id="e">
+		<div>Game Emulator</div>
+		<span>Play Flash, PS2, NES and other console games in browser without additional plugins or downloads.</span>
+	</div>
+	<div id="d">
+		<div>Calculator</div>
+		<span>A simple, easy to use graphical calculator designed for people who love math.</span>
+	</div>
+	<div id="p">
+		<div>PC Emulator</div>
+		<span>Run MS-DOS, Windows 95 and Windows 98 directly in browser. (For fun only, practically useless)</span>
+	</div>
+	<div id="c">
+		<div>Debug Console</div>
+		<span>Run the JS console in Chrome DevTools on restricted browsers or devices. (For advanced users only)</span>
+	</div>`),
 	"/shop": nettleTemplate
 		.replace("$KW", "")
 		.replace("$DESC", "")
@@ -3450,33 +3432,54 @@ const pages: Record<string, string> = Object.freeze(Object.setPrototypeOf({
 		.replace("$TITLE", "NettleWeb")
 		.replace("$CONTENT", ""),
 	"/chat": nettleTemplate
-		.replace("$KW", "")
+		.replace("$KW", "nettleweb,chat,free,online")
 		.replace("$DESC", "")
 		.replace("$LINK", "https://nettleweb.com/")
-		.replace("$TITLE", "NettleWeb")
-		.replace("$CONTENT", "<div>Loading...</div>"),
+		.replace("$TITLE", "NettleWeb Chat")
+		.replace("$CONTENT", "<h1>Chat</h1><div>Loading...</div>"),
 	"/about": nettleTemplate
 		.replace("$KW", "nettleweb,about,games,videos,chat,free,online")
 		.replace("$DESC", "")
 		.replace("$LINK", "https://nettleweb.com/about")
 		.replace("$TITLE", "About NettleWeb")
-		.replace("$CONTENT",
-			`<h1>About NettleWeb</h1>
-	<h3>What is NettleWeb?</h3>
-	<p>NettleWeb is a free, open-source unblocked online community platform that allows users to chat, watch videos and share games. Its goal is to bring every internet user an unrestricted and private environment, because we believe that it is incorrect to steal user data without their proper consent, and everyone deserves the right to do whatever they want. NettleWeb is more than just a website, but a hub of creativity, socialization, and fun.</p>
-	<p><a href="https://discord.gg/djdH3kVd4v" target="_blank" rel="noopener">Discord</a> | <a href="https://nettleweb.com/mirrors" target="_blank" rel="noopener">Mirror Links</a> | <a href="https://nettleweb.com/" target="_blank" rel="noopener">Main Website</a></p>
-	<h3>Our Focus</h3>
-	<p> - <b>Liberty</b> - We aim to bring every internet user freedom, by reducing unnecessary restrictions and making this platform accessible in most places around the world where internet censorship is unavoidable.</p>
-	<p> - <b>Privacy</b> - We aim to provide every user a secure and private way of socializating with others, by minimizing the amount of data collection and making the source code open to the public.</p>
-	<p> - <b>Community</b> - We aim to build a better place for our users to chat and making new friends, because we believe everyone should have a chance to discuss, share and express within an open platform.</p>
-	<h3>Source Code</h3>
-	<p>NettleWeb is, and will always be, free and open-source. You can access the source code on the official <a href="https://github.com/nettleweb/nettleweb" target="_blank" rel="noopener">GitHub repository</a>. If you are a developer and wish to help NettleWeb to become better, please contribute to this project (see instuctions on the <a href="https://github.com/nettleweb/nettleweb?tab=readme-ov-file#contributing" target="_blank" rel="noopener">README file</a> for more details).</p>`),
+		.replace("$CONTENT", `<h1>About &amp; FAQ</h1>
+	<div class="text-body">
+		<h3>About NettleWeb</h3>
+		<p>The NettleWeb Project is a free, open-source, community-maintained project. It aims to provide every internet user a private and unrestricted web browsing environment, with the focus of liberty, privacy and community. We believe that it is incorrect to steal user data without their proper consent, and everyone deserves the right to do whatever they want.</p>
+		<h3>The NettleWeb Website</h3>
+		<p>The NettleWeb Website (nettleweb.com) is a free, open-source online community platform. It allows users to chat, watch videos and play games, without any privacy or censorship concerns. nettleweb.com is more than just a website, but a hub of creativity, socialization, and fun.</p>
+		<h3>Frequently Asked Questions (FAQ)</h3>
+		<h4>Is NettleWeb free to use?</h4>
+		<p>Yes, NettleWeb is completely free to use. All features within NettleWeb can be accessed with absolutely no charge.</p>
+		<h4>Where can I find the source code?</h4>
+		<p>NettleWeb, as a free, open-source project, has most of its source code published on the official <a href="https://github.com/nettleweb" target="_blank" rel="noopener">GitHub</a> profile. You can access it by following the links.</p>
+		<p>Note: Some parts of the project have not been released due to security concerns, we will release these parts once these issues have been resolved.</p>
+		<h4>What are the rules for posting messages across the website?</h4>
+		<p>NettleWeb aims to bring everyone a liberal, uncensored online social environment, so we are not willing to restrict our users freedom.</p>
+		<p>However as a basic requirement of building a healthy community, you are required to follow the rules below:</p>
+		<p>- No illegal contents - Posting any illegal or extreme contents publicly is strictly prohibited, as required by the law.</p>
+		<p>- No NSFW / adult-only contents - The NettleWeb community is inclusive to people at all age, so you are not permitted to post any explicit content which could be harmful to certain users.</p>
+		<p>- No over-advertising / repetitive messages - Do not post messages with the same content more than once. Although this is usually acceptable for reactions, attempts to fill the screen and prevent others from scrolling back to older messages are strictly prohibited. This includes the use of third-party clients for bypassing the rate limits or using automatic tools that slow down the server.</p>
+		<p>If you did not comply with the rules above while using the platform, you may receive content deletion, account suspension or a permanent restriction of a certain feature depending on the severity.</p>
+		<h4>I have discovered contents that appear to violate the rules, how should I report them?</h4>
+		<p>You can always report to the admins by following the 'report abuse' link in the footer. Attaching screenshots within your report could help us to better understand the case, especially when dealing with end-to-end encrypted contents.</p>
+		<h4>Is NettleWeb designed for bypassing network restrictions?</h4>
+		<p>No, NettleWeb is an online community platform or an internet hub with social features. It has its main focus on improving chat features and how they can be integrated with other features on the website. Although there is an unblосkеr in the apps page, it is a leftover from the legacy WhiteSpider project, which is not yet removed due to dependency breakage. It has not been updated and may be removed in the future. You should always comply with your network policies.</p>
+		<h4>Why I can't give likes or post comments in the videos?</h4>
+		<p>The NettleWeb Videos service currently acts as a crawler that collects data from other streaming sites. It does not store any video related data on its own. Until NettleWeb releases its own streaming platform, all videos will be view-only with no interactions allowed.</p>
+	</div>`),
+	"/games": nettleTemplate
+		.replace("$KW", "nettleweb,games,free,online")
+		.replace("$DESC", "Play 3500+ HTML5, Flash, and classic DOS games online, plus console game emulators and a community-driven game sharing platform. Join the ultimate gaming experience on NettleWeb!")
+		.replace("$LINK", "https://nettleweb.com/games")
+		.replace("$TITLE", "NettleWeb Games")
+		.replace("$CONTENT", "<h1>Games</h1><div>Loading...</div>"),
 	"/videos": nettleTemplate
-		.replace("$KW", "")
+		.replace("$KW", "nettleweb,videos,free,online")
 		.replace("$DESC", "Watch and stream videos on NettleWeb, featuring a vast collection of user-uploaded content, including music, movies, and TV shows. Explore and get information about videos from other sites, all in one place!")
 		.replace("$LINK", "https://nettleweb.com/videos")
 		.replace("$TITLE", "NettleWeb Videos")
-		.replace("$CONTENT", "<h1>Videos</h1><div>Loading...</div><h2>Popular</h2><div>Loading...</div><h2>Trending</h2><div>Loading...</div><h2>Newly Added</h2><div>Loading...</div>"),
+		.replace("$CONTENT", "<h1>Videos</h1><div>Loading...</div>"),
 	"/terms": fs.readFileSync("./res/terms.html", "utf-8"),
 	"/privacy": fs.readFileSync("./res/privacy.html", "utf-8"),
 	"/mirrors": redirectTemplate.replace("$URL", "https://docs.google.com/document/d/1qh4VDIIYyi37f4nYaUqEiYd-CbI7dN6Bsaoy0X4hsQ0/edit"),
@@ -3487,6 +3490,23 @@ const pages: Record<string, string> = Object.freeze(Object.setPrototypeOf({
 //////////////////////////////////////////////////
 // User Database
 //////////////////////////////////////////////////
+
+const tmpDB = new ClassicLevel<String, String>("./local/tmp/", {
+	keyEncoding: "utf8",
+	valueEncoding: "utf8",
+	errorIfExists: false,
+	createIfMissing: true
+});
+await tmpDB.open({
+	cacheSize: 8388608,
+	maxFileSize: 4194304,
+	maxOpenFiles: 500,
+	multithreading: false,
+	writeBufferSize: 6291456
+});
+await tmpDB.clear();
+
+
 
 const userDB = new ClassicLevel<string, string>("./local/users/", {
 	keyEncoding: "utf8",
@@ -3734,7 +3754,7 @@ const verifyEmailCodes: ({
 // Gane List
 //////////////////////////////////////////////////
 
-const gameList = JSON.parse(fs.readFileSync("./local/list_static.json", "utf-8"));
+const gameList: GameInfo[] = JSON.parse(fs.readFileSync("./local/list_static.json", "utf-8"));
 for (let i = 0; i < gameList.length; i++) {
 	const e = gameList[i];
 	if (e.hidden)
@@ -3891,6 +3911,7 @@ client.on("messageUpdate", (omsg, nmsg) => {
 //////////////////////////////////////////////////
 
 const httpServer = uWS.SSLApp({
+	passphrase: "nettleweb",
 	key_file_name: "./local/ssl/key.txt",
 	cert_file_name: "./local/ssl/cert.txt"
 }).ws<any>("/K7e8UQ1JqnTj/*", {
