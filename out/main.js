@@ -2332,42 +2332,6 @@ async function handleGameInfo(id) {
     }
     throw new Error("Game does not exist: " + id);
 }
-async function handleEditInfo(secrets, id, name, tags, desc) {
-    if (typeof secrets !== "string" || secrets.length !== 2048)
-        throw new Error("Invalid token");
-    if (typeof id !== "number" || !Number.isSafeInteger(id) || id < 0)
-        throw new Error("Invalid game id");
-    if (typeof name !== "string" || (name = name.trim()).length < 1 || name.length > 256)
-        throw new Error("Invalid game name");
-    if (typeof tags !== "string" || (tags = tags.toLowerCase().trim()).length > 300)
-        throw new Error("Invalid game labels");
-    if (typeof desc !== "string" || (desc = desc.trim()).length > 5000)
-        throw new Error("Invalid game description");
-    const uid = await optGet(secretsDB, secrets);
-    if (uid == null)
-        throw new Error("Invalid credentials");
-    let game;
-    for (const it of gameList) {
-        if (it.date === id) {
-            game = it;
-            break;
-        }
-    }
-    if (game == null)
-        throw new Error("Game does not exist: " + id);
-    game.name = name;
-    game.tags = tags;
-    game.desc = desc;
-    {
-        const list = JSON.parse(fs.readFileSync("./local/games/edit.json", "utf-8"));
-        list.unshift(game);
-        fs.writeFileSync("./local/games/edit.json", JSON.stringify(list, void 0, "\t"), {
-            mode: 0o600,
-            flush: true,
-            encoding: "utf-8"
-        });
-    }
-}
 async function handleUploadGame(secrets, name, type, tags, desc) {
     if (typeof secrets !== "string" || secrets.length !== 2048)
         throw new Error("Invalid token");
@@ -2495,6 +2459,36 @@ async function handleUploadGame2(secrets, sid, buf, end) {
         encoding: "utf-8"
     });
 }
+async function handleEditGameInfo(secrets, id, name, tags, desc) {
+    if (typeof secrets !== "string" || secrets.length !== 2048)
+        throw new Error("Invalid token");
+    if (typeof id !== "number" || !Number.isSafeInteger(id) || id < 0)
+        throw new Error("Invalid game id");
+    if (typeof name !== "string" || (name = name.trim()).length < 1 || name.length > 256)
+        throw new Error("Invalid game name");
+    if (typeof tags !== "string" || (tags = tags.toLowerCase().trim()).length > 300)
+        throw new Error("Invalid game labels");
+    if (typeof desc !== "string" || (desc = desc.trim()).length > 5000)
+        throw new Error("Invalid game description");
+    const uid = await optGet(secretsDB, secrets);
+    if (uid == null)
+        throw new Error("Invalid credentials");
+    for (const game of gameList) {
+        if (game.date === id) {
+            if (game.user !== uid)
+                throw new Error("Invalid access");
+            game.name = name;
+            game.tags = tags;
+            game.desc = desc;
+            break;
+        }
+    }
+    fs.writeFileSync("./local/list_static.json", JSON.stringify(gameList, void 0, "\t"), {
+        mode: 0o600,
+        flush: true,
+        encoding: "utf-8"
+    });
+}
 const sioPaths = {
     [0 /* SIOPath.login */]: handleLogin,
     [10 /* SIOPath.login2 */]: handleLogin2,
@@ -2558,7 +2552,7 @@ const sioPaths = {
     [56 /* SIOPath.gameinfo */]: handleGameInfo,
     [13 /* SIOPath.uploadgame */]: handleUploadGame,
     [64 /* SIOPath.uploadgame2 */]: handleUploadGame2,
-    [23 /* SIOPath.editgameinfo */]: handleEditInfo
+    [23 /* SIOPath.editgameinfo */]: handleEditGameInfo
 };
 async function handleGPTReq(socket, messages) {
     const { llamaModelB1: b1, llamaModelB2: b2, llamaModelEOS: eos } = config;
@@ -2751,7 +2745,7 @@ function startYTProxyServer() {
         if (code !== 0)
             console.error("YTProxy server process exited with error code: ", code, "Signal: ", signal);
         if (__state__ === 0)
-            startYTProxyServer();
+            setTimeout(startYTProxyServer, 5000);
     });
     proc.on("error", (err) => {
         console.error("YTProxy server error: ", err);
@@ -2960,6 +2954,20 @@ const pages = Object.freeze(Object.setPrototypeOf({
 //////////////////////////////////////////////////
 // User Database
 //////////////////////////////////////////////////
+const tmpDB = new ClassicLevel("./local/tmp/", {
+    keyEncoding: "utf8",
+    valueEncoding: "utf8",
+    errorIfExists: false,
+    createIfMissing: true
+});
+await tmpDB.open({
+    cacheSize: 8388608,
+    maxFileSize: 4194304,
+    maxOpenFiles: 500,
+    multithreading: false,
+    writeBufferSize: 6291456
+});
+await tmpDB.clear();
 const userDB = new ClassicLevel("./local/users/", {
     keyEncoding: "utf8",
     valueEncoding: "utf8",
@@ -3144,7 +3152,8 @@ await notificationDB.open({
 //////////////////////////////////////////////////
 let ytproxy;
 let localWorker;
-ytproxy = startYTProxyServer();
+// temporarily disable until jar fixed
+ytproxy = null; // startYTProxyServer();
 if (fs.existsSync("./local/worker.js"))
     localWorker = startLocalWorker();
 const pxThread = new worker.Worker(Path.join(import.meta.dirname, "pxworker.js"), {

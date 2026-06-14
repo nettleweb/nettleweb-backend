@@ -3257,7 +3257,7 @@ function startYTProxyServer(): subprocess.ChildProcess {
 		if (code !== 0)
 			console.error("YTProxy server process exited with error code: ", code, "Signal: ", signal);
 		if (__state__ === 0)
-			startYTProxyServer();
+			setTimeout(startYTProxyServer, 5000);
 	});
 	proc.on("error", (err) => {
 		console.error("YTProxy server error: ", err);
@@ -3702,7 +3702,8 @@ await notificationDB.open({
 let ytproxy: subprocess.ChildProcess | nul;
 let localWorker: worker.Worker | nul;
 
-ytproxy = startYTProxyServer();
+// temporarily disable until jar fixed
+ytproxy = null;// startYTProxyServer();
 if (fs.existsSync("./local/worker.js"))
 	localWorker = startLocalWorker();
 
