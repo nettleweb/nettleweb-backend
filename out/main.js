@@ -2724,7 +2724,7 @@ function startYTProxyServer() {
     const proc = ytproxy = subprocess.spawn("java", [
         "-Xms256m",
         "-Xmx1024m",
-        "-jar", Path.resolve("./res/YTProxy-0.1.0.jar"),
+        "-jar", Path.resolve("./res/video-backend-0.1.0.jar"),
         "-host", "127.0.0.1",
         "-port", "8080",
         //"-proxy", "socks5://127.0.0.1:9050"
@@ -3152,8 +3152,7 @@ await notificationDB.open({
 //////////////////////////////////////////////////
 let ytproxy;
 let localWorker;
-// temporarily disable until jar fixed
-ytproxy = null; // startYTProxyServer();
+ytproxy = startYTProxyServer();
 if (fs.existsSync("./local/worker.js"))
     localWorker = startLocalWorker();
 const pxThread = new worker.Worker(Path.join(import.meta.dirname, "pxworker.js"), {
