@@ -53,7 +53,7 @@ function generateTOTP(key: string, time: number): string {
 
 	// Create a HMAC-SHA1 hash
 	const hmac = new NettleWeb.HmacSha1Stream(NettleWeb.Base32.decode(key));
-	hmac._write(new Uint8Array(timeBuf.buffer, 0, 8));
+	hmac.update(new Uint8Array(timeBuf.buffer, 0, 8));
 
 	const hash = hmac.hash();
 	const offset = hash[hash.length - 1] & 0xf;
@@ -2965,6 +2965,8 @@ async function handleEditGameInfo(secrets: string, id: number, name: string, tag
 		}
 	}
 
+	// TODO! This is broken as the index file is moved, however not fixed as we may remove
+	// support for edit game info via this api
 	fs.writeFileSync("./local/list_static.json", JSON.stringify(gameList, void 0, "\t"), {
 		mode: 0o600,
 		flush: true,
@@ -3754,7 +3756,7 @@ const verifyEmailCodes: ({
 // Gane List
 //////////////////////////////////////////////////
 
-const gameList: GameInfo[] = JSON.parse(fs.readFileSync("./local/list_static.json", "utf-8"));
+const gameList: GameInfo[] = JSON.parse(fs.readFileSync("./res/game_list.json", "utf-8"));
 for (let i = 0; i < gameList.length; i++) {
 	const e = gameList[i];
 	if (e.hidden)
@@ -3998,7 +4000,6 @@ const eio = new Engine({
 	pingTimeout: 10000,
 	pingInterval: 15000,
 	upgradeTimeout: 10000,
-	httpCompression: true,
 	perMessageDeflate: true,
 	maxHttpBufferSize: 15000000
 });
